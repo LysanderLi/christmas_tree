@@ -13,7 +13,7 @@
  * 改动后需与下方 *_PIN_FUNC 功能号配套修改。 */
 #define LCD_MOSI_PIN 63 /* SPI 数据输出（主机->屏幕），接屏幕 SDA/SDI */
 #define LCD_SCLK_PIN 49 /* SPI 时钟，接屏幕 SCL/SCK */
-#define LCD_CS_PIN   64 /* 片选，软件 GPIO 控制，低有效，接屏幕 CS */
+#define LCD_CS_PIN   64 /* 片选，硬件 SPI1_CS 自动控制，低有效，接屏幕 CS */
 #define LCD_DC_PIN   67 /* 数据/命令选择：低=命令字节，高=参数或像素，接屏幕 DC/RS */
 #define LCD_RST_PIN  66 /* 硬件复位，低有效，接屏幕 RES/RST */
 #define LCD_BL_PIN   62 /* 背光，PWM 输出调亮度，接屏幕 BLK/BL */
@@ -23,7 +23,7 @@
  * 功能号必须与引脚号在芯片引脚复用表中对应，否则外设无输出。 */
 #define LCD_MOSI_PIN_FUNC 1 /* 引脚 63 复用为 SPI1_MOSI */
 #define LCD_SCLK_PIN_FUNC 1 /* 引脚 49 复用为 SPI1_SCLK */
-#define LCD_CS_PIN_FUNC   0 /* 引脚 64 复用为 GPIO（软件片选，不用硬件 NSS） */
+#define LCD_CS_PIN_FUNC   1 /* 引脚 64 复用为 SPI1_CS（硬件片选，随每次 spi_write 自动拉低/拉高） */
 #define LCD_DC_PIN_FUNC   0 /* 引脚 67 复用为 GPIO */
 #define LCD_RST_PIN_FUNC  0 /* 引脚 66 复用为 GPIO */
 #define LCD_BL_PIN_FUNC   5 /* 引脚 62 复用为 PWM0 */

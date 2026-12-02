@@ -14,7 +14,6 @@
 
 #define QOS_LOG_TAG LOG_TAG_DEMO
 
-static qosa_gpio_num_e s_gpio_cs;
 static qosa_gpio_num_e s_gpio_dc;
 static qosa_gpio_num_e s_gpio_rst;
 static bool s_lcd_ready = false;
@@ -39,9 +38,11 @@ static bool lcd_spi_send(const uint8_t *data, uint32_t len)
 }
 
 /**
- * @brief 在一个 CS 帧内向 ST7789 发送一条命令及其参数字节。
+ * @brief 向 ST7789 发送一条命令及其参数字节（硬件 CS）。
  *
- * 时序：CS 拉低 -> DC 拉低发命令字节 -> DC 拉高发参数字节 -> CS 拉高。
+ * 时序：DC 低发命令字节 -> DC 拉高发参数字节。
+ * CS 由 SPI1 硬件 NSS 在每次 qosa_spi_write() 期间自动拉低、结束自动拉高；
+ * ST7789 在 CS 上升沿锁存字节，DC 电平在两次写入之间切换即可。
  *
  * @param cmd 命令字节（如 0x2A 列地址设置）。
  * @param data 参数字节首地址，无参数时可为空。
@@ -52,14 +53,12 @@ static bool st7789_write(uint8_t cmd, const uint8_t *data, uint32_t len)
 {
     bool ok;
 
-    qosa_gpio_set_level(s_gpio_cs, QOSA_GPIO_LEVEL_LOW);
     qosa_gpio_set_level(s_gpio_dc, QOSA_GPIO_LEVEL_LOW);
     ok = lcd_spi_send(&cmd, 1);
     qosa_gpio_set_level(s_gpio_dc, QOSA_GPIO_LEVEL_HIGH);
     if (ok && len > 0) {
         ok = lcd_spi_send(data, len);
     }
-    qosa_gpio_set_level(s_gpio_cs, QOSA_GPIO_LEVEL_HIGH);
     return ok;
 }
 
@@ -67,14 +66,14 @@ static bool st7789_write(uint8_t cmd, const uint8_t *data, uint32_t len)
  * @brief 设置绘图窗口并发送 RAMWR(0x2C)，进入像素接收状态。
  *
  * 坐标会叠加 config.h 中的 LCD_X_OFFSET / LCD_Y_OFFSET 面板偏移。
- * 成功返回时 CS 保持低、DC 保持高，可直接连续发送像素字节；
- * 发送完毕后必须调用 st7789_end_pixels() 结束本次传输。
+ * 成功返回时 DC 保持高，可直接连续发送像素字节（CS 由硬件按次自动控制）；
+ * 发送完毕后调用 st7789_end_pixels() 结束本次传输。
  *
  * @param x0 窗口起始列（屏幕逻辑坐标，含端点）。
  * @param y0 窗口起始行（屏幕逻辑坐标，含端点）。
  * @param x1 窗口结束列（含端点）。
  * @param y1 窗口结束行（含端点）。
- * @return true 表示窗口设置成功、可发送像素；false 表示命令发送失败（CS 已恢复高）。
+ * @return true 表示窗口设置成功、可发送像素；false 表示命令发送失败。
  */
 static bool st7789_begin_pixels(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1)
 {
@@ -89,10 +88,8 @@ static bool st7789_begin_pixels(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t 
     if (!st7789_write(0x2A, col, sizeof(col)) || !st7789_write(0x2B, row, sizeof(row))) {
         return false;
     }
-    qosa_gpio_set_level(s_gpio_cs, QOSA_GPIO_LEVEL_LOW);
     qosa_gpio_set_level(s_gpio_dc, QOSA_GPIO_LEVEL_LOW);
     if (!lcd_spi_send(&ramwr, 1)) {
-        qosa_gpio_set_level(s_gpio_cs, QOSA_GPIO_LEVEL_HIGH);
         return false;
     }
     qosa_gpio_set_level(s_gpio_dc, QOSA_GPIO_LEVEL_HIGH);
@@ -100,13 +97,13 @@ static bool st7789_begin_pixels(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t 
 }
 
 /**
- * @brief 结束像素传输，将 CS 拉高关闭当前 SPI 帧。
+ * @brief 结束像素传输。
  *
- * 与 st7789_begin_pixels() 成对使用。
+ * 硬件 NSS 模式下 CS 已随最后一次 spi_write 自动拉高，
+ * 保留此函数与 st7789_begin_pixels() 成对，便于将来切回软件 CS。
  */
 static void st7789_end_pixels(void)
 {
-    qosa_gpio_set_level(s_gpio_cs, QOSA_GPIO_LEVEL_HIGH);
 }
 
 /**
@@ -191,7 +188,7 @@ static bool lcd_set_pin_func(uint8_t pin, uint8_t func)
  * @brief 将物理引脚初始化为推挽输出 GPIO，并记录其 GPIO 编号。
  *
  * 通过 qosa_get_pin_default_cfg() 把物理引脚号换算成 GPIO 编号，
- * 初始电平为高（CS/RST 空闲态为高）。
+ * 初始电平为高（RST 空闲态为高）。
  *
  * @param pin 物理引脚号。
  * @param gpio 输出参数，成功时写入对应的 GPIO 编号。
@@ -218,15 +215,15 @@ static bool lcd_output_gpio(uint8_t pin, qosa_gpio_num_e *gpio, const char *name
 /**
  * @brief 初始化 LCD 使用的 SPI 控制器。
  *
- * 配置为：主机发送轮询模式、LCD_SPI_CLK 速率、CPOL0/CPHA0、软件 NSS
- * （片选由 GPIO 手动控制，不使用硬件 NSS）。
+ * 配置为：主机发送轮询模式、LCD_SPI_CLK 速率、CPOL0/CPHA0、硬件 NSS
+ * （片选由 SPI1_CS 引脚随每次写入自动控制）。
  *
  * @return true 表示 SPI 初始化与两项 ioctl 配置全部成功，false 表示任一步失败。
  */
 static bool lcd_spi_init(void)
 {
     qosa_spi_frame_format_e mode = QOSA_SPI_CLK_CPOL0_CPHA0;
-    qosa_spi_nss_mode_e nss = QOSA_SPI_NSS_MASTER_SOFTWARE;
+    qosa_spi_nss_mode_e nss = QOSA_SPI_NSS_MASTER_HARDWARE;
     int ret;
 
     ret = qosa_spi_init(LCD_SPI_PORT, QOSA_SPI_TRANSMIT_POLLING, LCD_SPI_CLK);
@@ -244,7 +241,7 @@ static bool lcd_spi_init(void)
         QLOGE("[tree] lcd: spi set nss failed: 0x%x", (unsigned int)ret);
         return false;
     }
-    QLOGI("[tree] lcd: SPI ready (polling, CPOL0/CPHA0, software NSS)");
+    QLOGI("[tree] lcd: SPI ready (polling, CPOL0/CPHA0, hardware NSS)");
     return true;
 }
 
@@ -302,12 +299,11 @@ bool lcd_init(void)
         return false;
     }
 
-    if (!lcd_output_gpio(LCD_CS_PIN, &s_gpio_cs, "CS") ||
-        !lcd_output_gpio(LCD_DC_PIN, &s_gpio_dc, "DC") ||
+    if (!lcd_output_gpio(LCD_DC_PIN, &s_gpio_dc, "DC") ||
         !lcd_output_gpio(LCD_RST_PIN, &s_gpio_rst, "RST")) {
         return false;
     }
-    QLOGI("[tree] lcd: gpio ready cs=%d dc=%d rst=%d", (int)s_gpio_cs, (int)s_gpio_dc, (int)s_gpio_rst);
+    QLOGI("[tree] lcd: gpio ready dc=%d rst=%d (CS=SPI1 hardware)", (int)s_gpio_dc, (int)s_gpio_rst);
 
     s_bl_ready = lcd_backlight_init();
 
