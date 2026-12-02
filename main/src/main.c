@@ -14,29 +14,57 @@
 #include "qosa_dev_eigen.h"
 #include "unirtos_app_init_registry.h"
 
+/* 启动任务栈：只做电压域/队列/拉起子任务，1KB 足够 */
+#define CHRISTMAS_TREE_BOOT_TASK_STACK_SIZE 1024
+
+static qosa_task_t g_boot_task = QOSA_NULL;
+
 /**
- * @brief 应用初始化入口：建消息队列并拉起采集/显示两个任务。
+ * @brief 启动任务：切电压域、建消息队列、拉起采集/显示两个任务后自删。
  *
- * 任务解耦：aht20 任务每 3s 采集发布，lcd 任务阻塞收消息刷新界面，
- * 本入口不驻留任务，创建完成即返回。
- * 由 UNIRTOS_APP_EXPORT 注册，系统启动时按优先级 700 自动调用。
+ * 硬件操作不放系统按序初始化回调里，避免阻塞启动流程。
+ *
+ * @param argv 未使用。
  */
-void unir_hello_world_init(void)
+static void christmas_tree_boot_task(void *argv)
 {
-    QLOGI("[tree] main: app init");
+    (void)argv;
+
+    QLOGI("[tree] main: boot task start");
 
     /* AHT20 与 LCD 同为 3.3V 逻辑，切换 GPIO 电源域 */
     if (qosa_gpio_set_voltage(VOL_3_30V) != QOSA_GPIO_SUCCESS) {
         QLOGW("[tree] main: set GPIO voltage 3.3V failed");
     }
 
-    if (!sensor_data_init()) {
+    if (sensor_data_init()) {
+        lcd_app_start();
+        aht20_app_start();
+        QLOGI("[tree] main: tasks started");
+    } else {
         QLOGE("[tree] main: sensor queue init failed, abort");
-        return;
     }
 
-    lcd_app_start();
-    aht20_app_start();
-    QLOGI("[tree] main: tasks started");
+    g_boot_task = QOSA_NULL;
+    qosa_task_delete(QOSA_NULL);
 }
-UNIRTOS_APP_EXPORT(700, "unir_hello_world_demo", unir_hello_world_init);
+
+/**
+ * @brief 应用初始化入口：仅创建启动任务，立即返回。
+ *
+ * UNIRTOS_APP_EXPORT 是系统按序初始化回调，不宜直接做硬件初始化；
+ * 实际初始化在启动任务中异步完成。
+ */
+void unir_christmas_tree_init(void)
+{
+    if (g_boot_task == QOSA_NULL) {
+        int ret = qosa_task_create(&g_boot_task, CHRISTMAS_TREE_BOOT_TASK_STACK_SIZE,
+                                   QOSA_PRIORITY_NORMAL, "tree_boot",
+                                   christmas_tree_boot_task, QOSA_NULL);
+        if (ret != QOSA_OK) {
+            QLOGE("[tree] main: boot task create failed: %d", ret);
+            g_boot_task = QOSA_NULL;
+        }
+    }
+}
+UNIRTOS_APP_EXPORT(700, "unir_christmas_tree_demo", unir_christmas_tree_init);
