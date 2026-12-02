@@ -12,6 +12,7 @@
 #include "qosa_pwm.h"
 #include "lcd.h"
 #include "font.h"
+#include "sensor_data.h"
 
 #define QOS_LOG_TAG LOG_TAG_DEMO
 
@@ -627,4 +628,133 @@ bool lcd_draw_string(uint16_t x, uint16_t y, const char *utf8, uint16_t fg, uint
         cx += w;
     }
     return ok;
+}
+/* ============================================================
+ * LCD 显示任务：初始化界面后阻塞等待温湿度消息，变化才重绘
+ * ============================================================ */
+#define LCD_TASK_STACK_SIZE 4096U
+
+static qosa_task_t s_lcd_task = QOSA_NULL;
+
+/**
+ * @brief 将 1~3 位数值居中画进 3 槽数字容器（先清容器避免残影）。
+ *
+ * @param vx 容器起点列。
+ * @param y 行起点。
+ * @param digits 数字字符串（1~3 字符，失败时为 "--"）。
+ */
+static void lcd_draw_value(uint16_t vx, uint16_t y, const char *digits)
+{
+    uint16_t n = 0;
+    uint16_t dx;
+    uint16_t i;
+
+    while (digits[n] != '\0') {
+        n++;
+    }
+    dx = vx + (3U - n) * (FONT_DIGIT_WIDTH / 2);
+    lcd_fill(vx, y, 3 * FONT_DIGIT_WIDTH, FONT_HEIGHT, 0x0000);
+    for (i = 0; i < n; i++) {
+        lcd_draw_char(dx + i * FONT_DIGIT_WIDTH, y, (uint8_t)digits[i], 0xFFFF, 0x0000);
+    }
+}
+
+/**
+ * @brief 将采样值格式化为 1~3 位显示字符串（失败显示 --）。
+ *
+ * @param value 整数显示值（温度℃ / 湿度%）。
+ * @param valid 采样是否有效。
+ * @param max 有效上限（温度 99，湿度 100）。
+ * @param out 输出缓冲，至少 4 字节。
+ */
+static void lcd_format_value(int value, bool valid, int max, char *out)
+{
+    if (!valid || value < 0 || value > max) {
+        out[0] = '-'; out[1] = '-'; out[2] = '\0';
+        return;
+    }
+    if (value < 10) {
+        out[0] = (char)('0' + value); out[1] = '\0';
+    } else if (value < 100) {
+        out[0] = (char)('0' + value / 10); out[1] = (char)('0' + value % 10); out[2] = '\0';
+    } else {
+        out[0] = '1'; out[1] = '0'; out[2] = '0'; out[3] = '\0';
+    }
+}
+
+/**
+ * @brief LCD 任务主体：画静态界面，阻塞收消息，数值变化才重绘容器。
+ *
+ * 布局：两行等长 132px 居中，标签72 + 数字容器36 + 单位24，行距=字模高。
+ *
+ * @param argv 未使用。
+ */
+static void lcd_task_entry(void *argv)
+{
+    const uint16_t row_w = 3 * FONT_MAX_WIDTH + 3 * FONT_DIGIT_WIDTH + FONT_MAX_WIDTH;
+    const uint16_t x0 = (LCD_WIDTH - row_w) / 2;
+    const uint16_t vx = x0 + 3 * FONT_MAX_WIDTH;
+    const uint16_t ux = vx + 3 * FONT_DIGIT_WIDTH;
+    const uint16_t y1 = (LCD_HEIGHT - 3 * FONT_HEIGHT) / 2;
+    const uint16_t y2 = y1 + 2 * FONT_HEIGHT;
+    char prev1[4] = "--";
+    char prev2[4] = "--";
+
+    (void)argv;
+
+    QLOGI("[tree] lcd task: init start");
+    if (!lcd_init()) {
+        QLOGE("[tree] lcd task: init failed, task exits");
+        s_lcd_task = QOSA_NULL;
+        qosa_task_delete(QOSA_NULL);
+        return;
+    }
+    lcd_set_backlight(80);
+    lcd_clear(0x0000);
+    lcd_draw_string(x0, y1, "温度：", 0xFFFF, 0x0000);
+    lcd_draw_string(x0, y2, "湿度：", 0xFFFF, 0x0000);
+    lcd_draw_char(ux, y1, 0x2103, 0xFFFF, 0x0000); /* ℃ */
+    lcd_draw_char(ux, y2, '%', 0xFFFF, 0x0000);
+    lcd_draw_value(vx, y1, "--");
+    lcd_draw_value(vx, y2, "--");
+    QLOGI("[tree] lcd task: static UI ready, waiting for samples");
+
+    while (1) {
+        sensor_data_t msg;
+        char cur1[4];
+        char cur2[4];
+
+        if (!sensor_data_get(&msg)) {
+            QLOGE("[tree] lcd task: queue wait failed, task exits");
+            break;
+        }
+        lcd_format_value((int)(msg.temperature_tenths / 10), msg.valid, 99, cur1);
+        lcd_format_value((int)(msg.humidity_tenths / 10U), msg.valid, 100, cur2);
+
+        if (cur1[0] != prev1[0] || cur1[1] != prev1[1] || cur1[2] != prev1[2]) {
+            lcd_draw_value(vx, y1, cur1);
+            prev1[0] = cur1[0]; prev1[1] = cur1[1]; prev1[2] = cur1[2];
+        }
+        if (cur2[0] != prev2[0] || cur2[1] != prev2[1] || cur2[2] != prev2[2]) {
+            lcd_draw_value(vx, y2, cur2);
+            prev2[0] = cur2[0]; prev2[1] = cur2[1]; prev2[2] = cur2[2];
+        }
+    }
+    s_lcd_task = QOSA_NULL;
+    qosa_task_delete(QOSA_NULL);
+}
+
+void lcd_app_start(void)
+{
+    int ret;
+
+    if (s_lcd_task != QOSA_NULL) {
+        return;
+    }
+    ret = qosa_task_create(&s_lcd_task, LCD_TASK_STACK_SIZE, QOSA_PRIORITY_NORMAL, "lcd_ui",
+                           lcd_task_entry, QOSA_NULL);
+    if (ret != QOSA_OK) {
+        QLOGE("[tree] lcd task: create failed: %d", ret);
+        s_lcd_task = QOSA_NULL;
+    }
 }

@@ -127,4 +127,9 @@ bool lcd_draw_char(uint16_t x, uint16_t y, uint32_t ch, uint16_t fg, uint16_t bg
  */
 bool lcd_draw_string(uint16_t x, uint16_t y, const char *utf8, uint16_t fg, uint16_t bg);
 
+/**
+ * @brief 创建 LCD 显示任务（初始化界面并阻塞接收温湿度消息刷新，仅创建一次）。
+ */
+void lcd_app_start(void);
+
 #endif /* LCD_H */

@@ -16,6 +16,7 @@
 
 #include "aht20.h"
 #include "config.h"
+#include "sensor_data.h"
 #include "qosa_def.h"
 #include "qosa_sys.h"
 #include "qosa_gpio.h"
@@ -474,4 +475,64 @@ bool aht20_read(aht20_sample_t *out)
         return false;
     }
     return true;
+}
+
+/* ============================================================
+ * 采集任务：每 3 秒读一次并发布到消息队列（LCD 任务阻塞接收）
+ * ============================================================ */
+#define AHT20_TASK_STACK_SIZE 2048U
+#define AHT20_TASK_PERIOD_MS  3000U
+
+static qosa_task_t s_aht20_task = QOSA_NULL;
+
+/**
+ * @brief 采集任务主体：周期读取 AHT20 并发布采样消息。
+ *
+ * 读取失败也发布 valid=false 的消息，让 LCD 及时显示 --。
+ *
+ * @param argv 未使用。
+ */
+static void aht20_task_entry(void *argv)
+{
+    aht20_sample_t sample;
+    sensor_data_t msg;
+
+    (void)argv;
+
+    if (!aht20_init()) {
+        QLOGE("[tree] aht20: init failed, will retry in loop");
+    }
+
+    while (1) {
+        if (aht20_read(&sample)) {
+            msg.temperature_tenths = sample.temperature_tenths;
+            msg.humidity_tenths = sample.humidity_tenths;
+            msg.valid = true;
+            QLOGI("[tree] aht20: T=%d.%d C RH=%u.%u %%",
+                  (int)(sample.temperature_tenths / 10), (int)(sample.temperature_tenths % 10),
+                  (unsigned int)(sample.humidity_tenths / 10U), (unsigned int)(sample.humidity_tenths % 10U));
+        } else {
+            msg.temperature_tenths = 0;
+            msg.humidity_tenths = 0;
+            msg.valid = false;
+            QLOGW("[tree] aht20: read failed");
+        }
+        sensor_data_publish(&msg);
+        qosa_task_sleep_ms(AHT20_TASK_PERIOD_MS);
+    }
+}
+
+void aht20_app_start(void)
+{
+    int ret;
+
+    if (s_aht20_task != QOSA_NULL) {
+        return;
+    }
+    ret = qosa_task_create(&s_aht20_task, AHT20_TASK_STACK_SIZE, QOSA_PRIORITY_NORMAL, "aht20",
+                           aht20_task_entry, QOSA_NULL);
+    if (ret != QOSA_OK) {
+        QLOGE("[tree] aht20: task create failed: %d", ret);
+        s_aht20_task = QOSA_NULL;
+    }
 }

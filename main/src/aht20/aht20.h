@@ -55,4 +55,9 @@ bool aht20_init(void);
  */
 bool aht20_read(aht20_sample_t *out);
 
+/**
+ * @brief 创建周期采集任务（每 3 秒读取并发布到 sensor_data 队列，仅创建一次）。
+ */
+void aht20_app_start(void);
+
 #endif /* __AHT20_H__ */

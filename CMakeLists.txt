@@ -29,6 +29,7 @@ target_include_directories(${target} PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/main/src/lcd
     ${CMAKE_CURRENT_SOURCE_DIR}/main/src/font
     ${CMAKE_CURRENT_SOURCE_DIR}/main/src/aht20
+    ${CMAKE_CURRENT_SOURCE_DIR}/main/src/sensor_data
 )
 
 # Add your source files here.
