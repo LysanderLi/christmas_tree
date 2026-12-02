@@ -23,7 +23,7 @@ static bool s_display_on = false;
 static uint8_t s_tx_buf[LCD_TX_BUF_SIZE];
 /* 字符展开缓冲放静态区，避免占用任务栈（与 s_tx_buf 一样非线程安全，
  * 约定 LCD 绘制只在一个任务里进行） */
-static uint16_t s_char_buf[FONT_MAX_WIDTH * FONT_MAX_HEIGHT];
+static uint16_t s_char_buf[FONT_MAX_WIDTH * FONT_HEIGHT];
 
 /**
  * @brief 通过 SPI 轮询方式发送一段原始字节。
@@ -517,7 +517,7 @@ bool lcd_clear(uint16_t color)
 }
 
 /**
- * @brief 在 (x,y) 处绘制一个 24x24 字符。
+ * @brief 在 (x,y) 处绘制一个字符（高 24，宽随字模：汉字 24 / 数字 12）。
  *
  * 查字库取点阵，逐像素展开为 RGB565（静态缓冲，不占任务栈）后调 lcd_draw 发送。
  *
@@ -531,19 +531,23 @@ bool lcd_clear(uint16_t color)
 bool lcd_draw_char(uint16_t x, uint16_t y, uint32_t ch, uint16_t fg, uint16_t bg)
 {
     const font_glyph_t *glyph = font_get(ch);
+    uint32_t width;
+    uint32_t row_bytes;
     uint32_t i;
 
     if (glyph == QOSA_NULL) {
         QLOGW("[tree] lcd: glyph U+%04X not in font", (unsigned int)ch);
         return false;
     }
-    for (i = 0; i < FONT_WIDTH * FONT_HEIGHT; i++) {
-        uint32_t row = i / FONT_WIDTH;
-        uint32_t col = i % FONT_WIDTH;
-        uint8_t bits = glyph->bitmap[row * FONT_ROW_BYTES + (col >> 3)];
+    width = glyph->width;
+    row_bytes = (width + 7) / 8;
+    for (i = 0; i < width * FONT_HEIGHT; i++) {
+        uint32_t row = i / width;
+        uint32_t col = i % width;
+        uint8_t bits = glyph->bitmap[row * row_bytes + (col >> 3)];
         s_char_buf[i] = (bits & (0x80U >> (col & 7))) ? fg : bg;
     }
-    return lcd_draw(x, y, FONT_WIDTH, FONT_HEIGHT, s_char_buf);
+    return lcd_draw(x, y, (uint16_t)width, FONT_HEIGHT, s_char_buf);
 }
 
 /**
@@ -579,9 +583,10 @@ static uint32_t utf8_next(const char *s, uint32_t *cp)
 }
 
 /**
- * @brief 从 (x,y) 起绘制一行 UTF-8 字符串，每字符步进 24 像素。
+ * @brief 从 (x,y) 起绘制一行 UTF-8 字符串，按各字模实际宽度步进。
  *
- * 未收录字符以空格显示（保持步进对齐）并打印警告；超出右边界停止并返回 false。
+ * 汉字/符号步进 24，数字/横杠步进 12（紧凑无空隙）。
+ * 未收录字符以空格显示并打印警告；超出右边界停止并返回 false。
  *
  * @param x 起始列坐标。
  * @param y 起始行坐标。
@@ -601,21 +606,25 @@ bool lcd_draw_string(uint16_t x, uint16_t y, const char *utf8, uint16_t fg, uint
     }
     while (*s != '\0') {
         uint32_t cp;
+        const font_glyph_t *glyph;
+        uint16_t w;
 
         s += utf8_next(s, &cp);
-        if (cx + FONT_WIDTH > LCD_WIDTH) {
+        glyph = font_get(cp);
+        w = (glyph != QOSA_NULL) ? glyph->width : FONT_MAX_WIDTH;
+        if (cx + w > LCD_WIDTH) {
             QLOGW("[tree] lcd: string clipped at x=%u", (unsigned int)cx);
             return false;
         }
         if (!lcd_draw_char(cx, y, cp, fg, bg)) {
             /* 未收录字符用空格占位，保持排版；SPI 失败则中止 */
-            if (font_get(cp) == QOSA_NULL) {
+            if (glyph == QOSA_NULL) {
                 ok = lcd_draw_char(cx, y, ' ', fg, bg) && ok;
             } else {
                 return false;
             }
         }
-        cx += FONT_WIDTH;
+        cx += w;
     }
     return ok;
 }

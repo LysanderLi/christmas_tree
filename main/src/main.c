@@ -34,16 +34,19 @@ static qosa_task_t g_unir_hello_world_demo_task = QOSA_NULL;
  */
 static void unir_hello_world_demo_process(void *ctx)
 {
-    /* 两行 24px 文本，行距 8：整体高 56，垂直居中 */
-    /* 行1 "温度：XX ℃" 7字符=168宽；行2 "湿度：XX%" 6字符=144宽，各自水平居中 */
-    const uint16_t x1 = (LCD_WIDTH - 7 * FONT_WIDTH) / 2;
-    const uint16_t x2 = (LCD_WIDTH - 6 * FONT_WIDTH) / 2;
-    const uint16_t y1 = (LCD_HEIGHT - (2 * FONT_HEIGHT + 8)) / 2;
-    const uint16_t y2 = y1 + FONT_HEIGHT + 8;
+    /* 两行等长同构布局，各 132px 宽，水平居中：
+     * | 标签 72px（温度：/湿度：）| 数字容器 36px（3x12）| 单位 24px（℃/%）|
+     * 单位位置固定；1~3 位数字在容器内整体居中；行距 = 字模高 24。 */
+    const uint16_t row_w = 3 * FONT_MAX_WIDTH + 3 * FONT_DIGIT_WIDTH + FONT_MAX_WIDTH;
+    const uint16_t x0 = (LCD_WIDTH - row_w) / 2;
+    const uint16_t vx = x0 + 3 * FONT_MAX_WIDTH;           /* 数字容器起点 */
+    const uint16_t ux = vx + 3 * FONT_DIGIT_WIDTH;         /* 单位起点（固定） */
+    const uint16_t y1 = (LCD_HEIGHT - 3 * FONT_HEIGHT) / 2;
+    const uint16_t y2 = y1 + 2 * FONT_HEIGHT;
     bool lcd_ok;
     /* 初值 "--" 与首屏占位一致，避免首轮重复绘制 */
-    char prev1[3] = "--";
-    char prev2[3] = "--";
+    char prev1[4] = "--";
+    char prev2[4] = "--";
 
     /* AHT20 与 LCD 同为 3.3V 逻辑，切换 GPIO 电源域 */
     if (qosa_gpio_set_voltage(VOL_3_30V) != QOSA_GPIO_SUCCESS) {
@@ -56,8 +59,15 @@ static void unir_hello_world_demo_process(void *ctx)
         QLOGI("[tree] demo: lcd init ok, text display begin");
         lcd_set_backlight(80);
         lcd_clear(0x0000);
-        lcd_draw_string(x1, y1, "温度：-- ℃", 0xFFFF, 0x0000);
-        lcd_draw_string(x2, y2, "湿度：--%", 0xFFFF, 0x0000);
+        lcd_draw_string(x0, y1, "温度：", 0xFFFF, 0x0000);
+        lcd_draw_string(x0, y2, "湿度：", 0xFFFF, 0x0000);
+        lcd_draw_char(ux, y1, 0x2103, 0xFFFF, 0x0000); /* ℃ */
+        lcd_draw_char(ux, y2, '%', 0xFFFF, 0x0000);
+        /* 占位 --（2 位）在容器内居中：偏移 (3-2)*6=6 */
+        lcd_draw_char(vx + FONT_DIGIT_WIDTH / 2, y1, '-', 0xFFFF, 0x0000);
+        lcd_draw_char(vx + FONT_DIGIT_WIDTH / 2 + FONT_DIGIT_WIDTH, y1, '-', 0xFFFF, 0x0000);
+        lcd_draw_char(vx + FONT_DIGIT_WIDTH / 2, y2, '-', 0xFFFF, 0x0000);
+        lcd_draw_char(vx + FONT_DIGIT_WIDTH / 2 + FONT_DIGIT_WIDTH, y2, '-', 0xFFFF, 0x0000);
         QLOGI("[tree] demo: text display done");
     }
     else
@@ -69,8 +79,8 @@ static void unir_hello_world_demo_process(void *ctx)
     while (1)
     {
         aht20_sample_t sample;
-        char line1[3];
-        char line2[3];
+        char line1[4];
+        char line2[4];
         int t;
         unsigned int h;
 
@@ -87,41 +97,56 @@ static void unir_hello_world_demo_process(void *ctx)
             QLOGW("[tree] demo: aht20 read failed, show --");
         }
 
+        /* 温度 -40~85（哨兵 -99 显示 --），湿度 0~100，均支持 1~3 位 */
         if (t >= 0 && t <= 99)
         {
-            line1[0] = (char)('0' + t / 10);
-            line1[1] = (char)('0' + t % 10);
+            if (t < 10) { line1[0] = (char)('0' + t); line1[1] = '\0'; }
+            else { line1[0] = (char)('0' + t / 10); line1[1] = (char)('0' + t % 10); line1[2] = '\0'; }
         }
         else
         {
-            line1[0] = '-';
-            line1[1] = '-';
+            line1[0] = '-'; line1[1] = '-'; line1[2] = '\0';
         }
-        if (h <= 99)
+        if (h <= 100)
         {
-            line2[0] = (char)('0' + h / 10U);
-            line2[1] = (char)('0' + h % 10U);
+            if (h < 10) { line2[0] = (char)('0' + h); line2[1] = '\0'; }
+            else if (h < 100) { line2[0] = (char)('0' + h / 10U); line2[1] = (char)('0' + h % 10U); line2[2] = '\0'; }
+            else { line2[0] = '1'; line2[1] = '0'; line2[2] = '0'; line2[3] = '\0'; }
         }
         else
         {
-            line2[0] = '-';
-            line2[1] = '-';
+            line2[0] = '-'; line2[1] = '-'; line2[2] = '\0';
         }
-        line1[2] = '\0';
-        line2[2] = '\0';
 
         if (lcd_ok)
         {
-            /* 数值位于每行第 4、5 个字符（温度：XX / 湿度：XX） */
-            uint16_t v1 = x1 + 3 * FONT_WIDTH;
-            uint16_t v2 = x2 + 3 * FONT_WIDTH;
+            /* 数值变化时清整个容器再重画，n 位数字居中偏移 (3-n)*6 */
+            if (line1[0] != prev1[0] || line1[1] != prev1[1] || line1[2] != prev1[2])
+            {
+                uint16_t n = (line1[1] == '\0') ? 1U : ((line1[2] == '\0') ? 2U : 3U);
+                uint16_t dx = vx + (3U - n) * (FONT_DIGIT_WIDTH / 2);
+                uint16_t i;
 
-            if (line1[0] != prev1[0]) { lcd_draw_char(v1, y1, (uint8_t)line1[0], 0xFFFF, 0x0000); }
-            if (line1[1] != prev1[1]) { lcd_draw_char(v1 + FONT_WIDTH, y1, (uint8_t)line1[1], 0xFFFF, 0x0000); }
-            if (line2[0] != prev2[0]) { lcd_draw_char(v2, y2, (uint8_t)line2[0], 0xFFFF, 0x0000); }
-            if (line2[1] != prev2[1]) { lcd_draw_char(v2 + FONT_WIDTH, y2, (uint8_t)line2[1], 0xFFFF, 0x0000); }
-            prev1[0] = line1[0]; prev1[1] = line1[1];
-            prev2[0] = line2[0]; prev2[1] = line2[1];
+                lcd_fill(vx, y1, 3 * FONT_DIGIT_WIDTH, FONT_HEIGHT, 0x0000);
+                for (i = 0; i < n; i++)
+                {
+                    lcd_draw_char(dx + i * FONT_DIGIT_WIDTH, y1, (uint8_t)line1[i], 0xFFFF, 0x0000);
+                }
+                prev1[0] = line1[0]; prev1[1] = line1[1]; prev1[2] = line1[2];
+            }
+            if (line2[0] != prev2[0] || line2[1] != prev2[1] || line2[2] != prev2[2])
+            {
+                uint16_t n = (line2[1] == '\0') ? 1U : ((line2[2] == '\0') ? 2U : 3U);
+                uint16_t dx = vx + (3U - n) * (FONT_DIGIT_WIDTH / 2);
+                uint16_t i;
+
+                lcd_fill(vx, y2, 3 * FONT_DIGIT_WIDTH, FONT_HEIGHT, 0x0000);
+                for (i = 0; i < n; i++)
+                {
+                    lcd_draw_char(dx + i * FONT_DIGIT_WIDTH, y2, (uint8_t)line2[i], 0xFFFF, 0x0000);
+                }
+                prev2[0] = line2[0]; prev2[1] = line2[1]; prev2[2] = line2[2];
+            }
         }
 
         qosa_task_sleep_ms(2000);

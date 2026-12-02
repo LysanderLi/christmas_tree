@@ -101,9 +101,9 @@ bool lcd_fill(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color);
 bool lcd_clear(uint16_t color);
 
 /**
- * @brief 在 (x,y) 处绘制一个 24x24 字符（查字库）。
+ * @brief 在 (x,y) 处绘制一个 字符（高 24，宽随字模：汉字 24 / 数字 12）。
  *
- * @param x 字符左上角列坐标，x+24 不超过 LCD_WIDTH。
+ * @param x 字符左上角列坐标，x+字宽 不超过 LCD_WIDTH。
  * @param y 字符左上角行坐标，y+24 不超过 LCD_HEIGHT。
  * @param ch Unicode 码点（如 0x6E29 温、0x0030 数字0）。
  * @param fg 前景色（笔画），RGB565。
@@ -113,7 +113,7 @@ bool lcd_clear(uint16_t color);
 bool lcd_draw_char(uint16_t x, uint16_t y, uint32_t ch, uint16_t fg, uint16_t bg);
 
 /**
- * @brief 从 (x,y) 起绘制一行 UTF-8 字符串，每字符步进 24 像素。
+ * @brief 从 (x,y) 起绘制一行 UTF-8 字符串，按各字模实际宽度步进（汉字 24 / 数字 12）。
  *
  * 支持字库收录的汉字/符号/数字；未收录字符以空格显示并打印警告日志。
  * 超出屏幕右边界时停止绘制并返回 false。
