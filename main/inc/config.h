@@ -57,4 +57,17 @@
 #define LCD_BL_PWM_PSC     25                /* 分频系数：实际分频为 PSC+1 */
 #define LCD_BL_PWM_PERIOD  1000              /* 一个 PWM 周期的计数值，同时是亮度换算基数 */
 
+/* =====================================================================
+ * AHT20 温湿度传感器（软件模拟 I2C）
+ * ===================================================================== */
+#define AHT20_BB_SCL_PIN      57 /* CAM_I2C_SCL 引脚，接 AHT20 SCL */
+#define AHT20_BB_SDA_PIN      58 /* CAM_I2C_SDA 引脚，接 AHT20 SDA */
+#define AHT20_BB_SCL_PIN_FUNC 4  /* 引脚 57 功能4 = GPIO18（软件 I2C 用 GPIO） */
+#define AHT20_BB_SDA_PIN_FUNC 4  /* 引脚 58 功能4 = GPIO19 */
+
+/* 软件 I2C 半周期空循环数：越大速率越慢越稳 */
+#define AHT20_BB_HALF_DELAY_LOOPS  50U
+/* SCL 释放后等待变高（时钟拉伸）的最大轮询次数，超时放弃避免死等 */
+#define AHT20_BB_SCL_TIMEOUT_LOOPS 1000U
+
 #endif /* CONFIG_H */

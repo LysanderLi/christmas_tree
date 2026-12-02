@@ -11,7 +11,7 @@
 #include "qosa_spi.h"
 #include "qosa_pwm.h"
 #include "lcd.h"
-#include "font16.h"
+#include "font.h"
 
 #define QOS_LOG_TAG LOG_TAG_DEMO
 
@@ -21,6 +21,9 @@ static bool s_lcd_ready = false;
 static bool s_bl_ready = false;
 static bool s_display_on = false;
 static uint8_t s_tx_buf[LCD_TX_BUF_SIZE];
+/* 字符展开缓冲放静态区，避免占用任务栈（与 s_tx_buf 一样非线程安全，
+ * 约定 LCD 绘制只在一个任务里进行） */
+static uint16_t s_char_buf[FONT_MAX_WIDTH * FONT_MAX_HEIGHT];
 
 /**
  * @brief 通过 SPI 轮询方式发送一段原始字节。
@@ -514,9 +517,9 @@ bool lcd_clear(uint16_t color)
 }
 
 /**
- * @brief 在 (x,y) 处绘制一个 16x16 字符。
+ * @brief 在 (x,y) 处绘制一个 24x24 字符。
  *
- * 查 font16 字库取点阵，逐像素展开为 RGB565 后调 lcd_draw 发送。
+ * 查字库取点阵，逐像素展开为 RGB565（静态缓冲，不占任务栈）后调 lcd_draw 发送。
  *
  * @param x 字符左上角列坐标。
  * @param y 字符左上角行坐标。
@@ -527,21 +530,20 @@ bool lcd_clear(uint16_t color)
  */
 bool lcd_draw_char(uint16_t x, uint16_t y, uint32_t ch, uint16_t fg, uint16_t bg)
 {
-    const font16_glyph_t *glyph = font16_get(ch);
-    uint16_t pixels[FONT16_WIDTH * FONT16_HEIGHT];
+    const font_glyph_t *glyph = font_get(ch);
     uint32_t i;
 
     if (glyph == QOSA_NULL) {
         QLOGW("[tree] lcd: glyph U+%04X not in font", (unsigned int)ch);
         return false;
     }
-    for (i = 0; i < FONT16_WIDTH * FONT16_HEIGHT; i++) {
-        uint32_t row = i / FONT16_WIDTH;
-        uint32_t col = i % FONT16_WIDTH;
-        uint8_t bits = glyph->bitmap[row * 2 + (col >> 3)];
-        pixels[i] = (bits & (0x80U >> (col & 7))) ? fg : bg;
+    for (i = 0; i < FONT_WIDTH * FONT_HEIGHT; i++) {
+        uint32_t row = i / FONT_WIDTH;
+        uint32_t col = i % FONT_WIDTH;
+        uint8_t bits = glyph->bitmap[row * FONT_ROW_BYTES + (col >> 3)];
+        s_char_buf[i] = (bits & (0x80U >> (col & 7))) ? fg : bg;
     }
-    return lcd_draw(x, y, FONT16_WIDTH, FONT16_HEIGHT, pixels);
+    return lcd_draw(x, y, FONT_WIDTH, FONT_HEIGHT, s_char_buf);
 }
 
 /**
@@ -577,7 +579,7 @@ static uint32_t utf8_next(const char *s, uint32_t *cp)
 }
 
 /**
- * @brief 从 (x,y) 起绘制一行 UTF-8 字符串，每字符步进 16 像素。
+ * @brief 从 (x,y) 起绘制一行 UTF-8 字符串，每字符步进 24 像素。
  *
  * 未收录字符以空格显示（保持步进对齐）并打印警告；超出右边界停止并返回 false。
  *
@@ -601,19 +603,19 @@ bool lcd_draw_string(uint16_t x, uint16_t y, const char *utf8, uint16_t fg, uint
         uint32_t cp;
 
         s += utf8_next(s, &cp);
-        if (cx + FONT16_WIDTH > LCD_WIDTH) {
+        if (cx + FONT_WIDTH > LCD_WIDTH) {
             QLOGW("[tree] lcd: string clipped at x=%u", (unsigned int)cx);
             return false;
         }
         if (!lcd_draw_char(cx, y, cp, fg, bg)) {
             /* 未收录字符用空格占位，保持排版；SPI 失败则中止 */
-            if (font16_get(cp) == QOSA_NULL) {
+            if (font_get(cp) == QOSA_NULL) {
                 ok = lcd_draw_char(cx, y, ' ', fg, bg) && ok;
             } else {
                 return false;
             }
         }
-        cx += FONT16_WIDTH;
+        cx += FONT_WIDTH;
     }
     return ok;
 }
