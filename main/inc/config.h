@@ -1,0 +1,60 @@
+#ifndef CONFIG_H
+#define CONFIG_H
+
+/* =====================================================================
+ * ST7789 LCD 硬件配置（1.54 寸 240x240，EG800ZCN_LA）
+ *
+ * 本文件集中管理 LCD 模块的全部硬件相关宏；lcd.h 中带有 #ifndef
+ * 兜底默认值，此处的定义优先生效。改接线/换屏只需改本文件。
+ * ===================================================================== */
+
+/* ---------------- 物理引脚号 ----------------
+ * 模块物理引脚编号（非 GPIO 编号），传给 qosa_pin_set_func()。
+ * 改动后需与下方 *_PIN_FUNC 功能号配套修改。 */
+#define LCD_MOSI_PIN 63 /* SPI 数据输出（主机->屏幕），接屏幕 SDA/SDI */
+#define LCD_SCLK_PIN 49 /* SPI 时钟，接屏幕 SCL/SCK */
+#define LCD_CS_PIN   64 /* 片选，软件 GPIO 控制，低有效，接屏幕 CS */
+#define LCD_DC_PIN   67 /* 数据/命令选择：低=命令字节，高=参数或像素，接屏幕 DC/RS */
+#define LCD_RST_PIN  66 /* 硬件复位，低有效，接屏幕 RES/RST */
+#define LCD_BL_PIN   62 /* 背光，PWM 输出调亮度，接屏幕 BLK/BL */
+
+/* ---------------- 引脚复用功能号 ----------------
+ * qosa_pin_set_func() 的 func 参数：0=GPIO，1=SPI1，5=PWM0。
+ * 功能号必须与引脚号在芯片引脚复用表中对应，否则外设无输出。 */
+#define LCD_MOSI_PIN_FUNC 1 /* 引脚 63 复用为 SPI1_MOSI */
+#define LCD_SCLK_PIN_FUNC 1 /* 引脚 49 复用为 SPI1_SCLK */
+#define LCD_CS_PIN_FUNC   0 /* 引脚 64 复用为 GPIO（软件片选，不用硬件 NSS） */
+#define LCD_DC_PIN_FUNC   0 /* 引脚 67 复用为 GPIO */
+#define LCD_RST_PIN_FUNC  0 /* 引脚 66 复用为 GPIO */
+#define LCD_BL_PIN_FUNC   5 /* 引脚 62 复用为 PWM0 */
+
+/* 背光使用的 PWM 通道号，须与 LCD_BL_PIN_FUNC 选定的 PWM 外设一致 */
+#define LCD_BL_PWM_SEL 0
+
+/* ---------------- SPI 与复位时序 ---------------- */
+#define LCD_SPI_PORT          QOSA_SPI_PORT1     /* SPI 控制器端口，须与 MOSI/SCLK 复用功能匹配 */
+#define LCD_SPI_CLK           QOSA_SPI_CLK_6_5MHZ /* SPI 时钟频率；提高可加快刷屏，过高会导致花屏/丢数据 */
+#define LCD_RESET_LOW_MS      20                 /* 复位低电平保持时长(ms)，过短复位不彻底 */
+#define LCD_RESET_RECOVERY_MS 120                /* 复位释放后等待时长(ms)，过短寄存器写入可能失败 */
+
+/* ---------------- 屏幕几何 ----------------
+ * 逻辑分辨率与 GRAM 映射。画面偏移/镜像/缺边时调整这组宏。 */
+#define LCD_WIDTH    240  /* 逻辑宽度（像素），决定边界检查与 lcd_clear 范围 */
+#define LCD_HEIGHT   240  /* 逻辑高度（像素） */
+#define LCD_MADCTL   0x00 /* 0x36 扫描方向：bit7 MY 行镜像 / bit6 MX 列镜像 / bit5 MV 行列交换。
+                           * 0x00 竖屏原生方向；0x60(MV|MX) 横屏；0xC0(MY|MX) 旋转180度。
+                           * 换方向后如宽高不同需同步交换 LCD_WIDTH/HEIGHT。 */
+#define LCD_X_OFFSET 0    /* 列起始偏移：写入 GRAM 时列坐标整体加此值。
+                           * 部分 240x240 屏 GRAM 为 240x320，需偏移补齐（常见 0 或 80）。
+                           * 现象：画面左右缺一条/多一条时调整。 */
+#define LCD_Y_OFFSET 0    /* 行起始偏移：同上，作用于行坐标。画面上下缺边时调整。 */
+
+/* ---------------- 背光 PWM ----------------
+ * PWM 频率 = 时钟源 / (分频+1) / 周期。
+ * 默认 26MHz/(25+1)/1000 = 1kHz：高于可闻频段下限附近且无可见闪烁。
+ * 占空比 = lcd_set_backlight(percent) * LCD_BL_PWM_PERIOD / 100。 */
+#define LCD_BL_PWM_CLK_SRC QOSA_FCLK_SEL_26M /* PWM 计数时钟源 */
+#define LCD_BL_PWM_PSC     25                /* 分频系数：实际分频为 PSC+1 */
+#define LCD_BL_PWM_PERIOD  1000              /* 一个 PWM 周期的计数值，同时是亮度换算基数 */
+
+#endif /* CONFIG_H */
