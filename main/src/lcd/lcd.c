@@ -11,6 +11,7 @@
 #include "qosa_spi.h"
 #include "qosa_pwm.h"
 #include "lcd.h"
+#include "font16.h"
 
 #define QOS_LOG_TAG LOG_TAG_DEMO
 
@@ -510,4 +511,109 @@ bool lcd_fill(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color)
 bool lcd_clear(uint16_t color)
 {
     return lcd_fill(0, 0, LCD_WIDTH, LCD_HEIGHT, color);
+}
+
+/**
+ * @brief 在 (x,y) 处绘制一个 16x16 字符。
+ *
+ * 查 font16 字库取点阵，逐像素展开为 RGB565 后调 lcd_draw 发送。
+ *
+ * @param x 字符左上角列坐标。
+ * @param y 字符左上角行坐标。
+ * @param ch Unicode 码点。
+ * @param fg 前景色（笔画）。
+ * @param bg 背景色。
+ * @return true 表示绘制成功；false 表示字库未收录、参数非法或 SPI 失败。
+ */
+bool lcd_draw_char(uint16_t x, uint16_t y, uint32_t ch, uint16_t fg, uint16_t bg)
+{
+    const font16_glyph_t *glyph = font16_get(ch);
+    uint16_t pixels[FONT16_WIDTH * FONT16_HEIGHT];
+    uint32_t i;
+
+    if (glyph == QOSA_NULL) {
+        QLOGW("[tree] lcd: glyph U+%04X not in font", (unsigned int)ch);
+        return false;
+    }
+    for (i = 0; i < FONT16_WIDTH * FONT16_HEIGHT; i++) {
+        uint32_t row = i / FONT16_WIDTH;
+        uint32_t col = i % FONT16_WIDTH;
+        uint8_t bits = glyph->bitmap[row * 2 + (col >> 3)];
+        pixels[i] = (bits & (0x80U >> (col & 7))) ? fg : bg;
+    }
+    return lcd_draw(x, y, FONT16_WIDTH, FONT16_HEIGHT, pixels);
+}
+
+/**
+ * @brief 解码 UTF-8 序列中的一个码点。
+ *
+ * @param s 指向序列首字节。
+ * @param cp 输出参数，解码出的 Unicode 码点。
+ * @return 该码点占用的字节数；非法序列返回 1（按单字节跳过）。
+ */
+static uint32_t utf8_next(const char *s, uint32_t *cp)
+{
+    const uint8_t *p = (const uint8_t *)s;
+
+    if (p[0] < 0x80) {
+        *cp = p[0];
+        return 1;
+    }
+    if ((p[0] & 0xE0) == 0xC0 && (p[1] & 0xC0) == 0x80) {
+        *cp = ((uint32_t)(p[0] & 0x1F) << 6) | (p[1] & 0x3F);
+        return 2;
+    }
+    if ((p[0] & 0xF0) == 0xE0 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80) {
+        *cp = ((uint32_t)(p[0] & 0x0F) << 12) | ((uint32_t)(p[1] & 0x3F) << 6) | (p[2] & 0x3F);
+        return 3;
+    }
+    if ((p[0] & 0xF8) == 0xF0 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80 && (p[3] & 0xC0) == 0x80) {
+        *cp = ((uint32_t)(p[0] & 0x07) << 18) | ((uint32_t)(p[1] & 0x3F) << 12) |
+              ((uint32_t)(p[2] & 0x3F) << 6) | (p[3] & 0x3F);
+        return 4;
+    }
+    *cp = p[0];
+    return 1;
+}
+
+/**
+ * @brief 从 (x,y) 起绘制一行 UTF-8 字符串，每字符步进 16 像素。
+ *
+ * 未收录字符以空格显示（保持步进对齐）并打印警告；超出右边界停止并返回 false。
+ *
+ * @param x 起始列坐标。
+ * @param y 起始行坐标。
+ * @param utf8 UTF-8 字符串。
+ * @param fg 前景色。
+ * @param bg 背景色。
+ * @return true 表示整行绘制成功；false 表示任一字符 SPI 失败或越界。
+ */
+bool lcd_draw_string(uint16_t x, uint16_t y, const char *utf8, uint16_t fg, uint16_t bg)
+{
+    const char *s = utf8;
+    uint16_t cx = x;
+    bool ok = true;
+
+    if (utf8 == QOSA_NULL) {
+        return false;
+    }
+    while (*s != '\0') {
+        uint32_t cp;
+
+        s += utf8_next(s, &cp);
+        if (cx + FONT16_WIDTH > LCD_WIDTH) {
+            QLOGW("[tree] lcd: string clipped at x=%u", (unsigned int)cx);
+            return false;
+        }
+        if (!lcd_draw_char(cx, y, cp, fg, bg)) {
+            /* 未收录字符用空格占位，保持排版；SPI 失败则中止 */
+            if (font16_get(cp) == QOSA_NULL) {
+                ok = lcd_draw_char(cx, y, ' ', fg, bg) && ok;
+            } else {
+                return false;
+            }
+        }
+        cx += FONT16_WIDTH;
+    }
+    return ok;
 }
