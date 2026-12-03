@@ -25,7 +25,7 @@ static bool s_display_on = false;
 static uint8_t s_tx_buf[LCD_TX_BUF_SIZE];
 /* 字符展开缓冲放静态区，避免占用任务栈（与 s_tx_buf 一样非线程安全，
  * 约定 LCD 绘制只在一个任务里进行） */
-static uint16_t s_char_buf[FONT_MAX_WIDTH * FONT_HEIGHT];
+static uint16_t s_char_buf[FONT_MAX_WIDTH * 32]; /* 最大字模：32宽x32高标题 */
 
 /**
  * @brief 通过 SPI 轮询方式发送一段原始字节。
@@ -543,13 +543,13 @@ bool lcd_draw_char(uint16_t x, uint16_t y, uint32_t ch, uint16_t fg, uint16_t bg
     }
     width = glyph->width;
     row_bytes = (width + 7) / 8;
-    for (i = 0; i < width * FONT_HEIGHT; i++) {
+    for (i = 0; i < width * glyph->height; i++) {
         uint32_t row = i / width;
         uint32_t col = i % width;
         uint8_t bits = glyph->bitmap[row * row_bytes + (col >> 3)];
         s_char_buf[i] = (bits & (0x80U >> (col & 7))) ? fg : bg;
     }
-    return lcd_draw(x, y, (uint16_t)width, FONT_HEIGHT, s_char_buf);
+    return lcd_draw(x, y, (uint16_t)width, glyph->height, s_char_buf);
 }
 
 /**
@@ -656,6 +656,66 @@ uint16_t lcd_string_width(const char *utf8)
 }
 
 /**
+ * @brief 用 32 高标题字模绘制一行 ASCII 文本（仅标题所需字符）。
+ *
+ * @param x 起始列。
+ * @param y 起始行。
+ * @param text ASCII 文本。
+ * @param fg 前景色。
+ * @param bg 背景色。
+ * @return true 表示全部绘制成功；false 表示字模缺失或越界/失败。
+ */
+static bool lcd_draw_title(uint16_t x, uint16_t y, const char *text, uint16_t fg, uint16_t bg)
+{
+    uint16_t cx = x;
+
+    while (*text != '\0') {
+        const font_glyph_t *glyph = font32_get((uint8_t)*text);
+        uint32_t width;
+        uint32_t row_bytes;
+        uint32_t i;
+
+        if (glyph == QOSA_NULL) {
+            QLOGW("[tree] lcd: title glyph '%c' missing", *text);
+            return false;
+        }
+        width = glyph->width;
+        row_bytes = (width + 7) / 8;
+        for (i = 0; i < width * glyph->height; i++) {
+            uint32_t row = i / width;
+            uint32_t col = i % width;
+            uint8_t bits = glyph->bitmap[row * row_bytes + (col >> 3)];
+            s_char_buf[i] = (bits & (0x80U >> (col & 7))) ? fg : bg;
+        }
+        if (!lcd_draw(cx, y, (uint16_t)width, glyph->height, s_char_buf)) {
+            return false;
+        }
+        cx += (uint16_t)width;
+        text++;
+    }
+    return true;
+}
+
+/**
+ * @brief 计算 32 高标题文本的渲染宽度。
+ *
+ * @param text ASCII 标题文本。
+ * @return 像素宽度。
+ */
+static uint16_t lcd_title_width(const char *text)
+{
+    uint16_t w = 0;
+
+    while (*text != '\0') {
+        const font_glyph_t *glyph = font32_get((uint8_t)*text);
+
+        w += (glyph != QOSA_NULL) ? glyph->width : 0;
+        text++;
+    }
+    return w;
+}
+
+/**
  * @brief 绘制任意尺寸单色位图（行优先，每行 (w+7)/8 字节，MSB 为最左像素）。
  *
  * 逐行展开为 RGB565 发送，复用静态字符缓冲（单任务绘制约定）。
@@ -676,7 +736,7 @@ bool lcd_draw_bitmap(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
     uint16_t row;
     uint16_t col;
 
-    if (bitmap == QOSA_NULL || w == 0 || h == 0 || w > FONT_MAX_WIDTH * FONT_HEIGHT) {
+    if (bitmap == QOSA_NULL || w == 0 || h == 0 || w > FONT_MAX_WIDTH * 32) {
         return false;
     }
     for (row = 0; row < h; row++) {
@@ -776,11 +836,11 @@ static void lcd_task_entry(void *argv)
     }
     lcd_set_backlight(80);
     lcd_clear(0x0000);
-    /* 标题：按实际渲染宽度水平居中（比例字宽） */
-    lcd_draw_string((LCD_WIDTH - lcd_string_width("Happy Christmas!")) / 2, 12,
-                    "Happy Christmas!", 0xFFFF, 0x0000);
-    /* 圣诞树：左侧约 1/3 屏宽（80px），数据区垂直范围居中 */
-    lcd_draw_bitmap(8, 56, TREE_IMG_WIDTH, TREE_IMG_HEIGHT, tree_img_bitmap, 0xFFFF, 0x0000);
+    /* 标题：32 高大字模，按实际渲染宽度水平居中，贴顶减少下方空白 */
+    lcd_draw_title((LCD_WIDTH - lcd_title_width("Happy Christmas!")) / 2, 4,
+                   "Happy Christmas!", 0xFFFF, 0x0000);
+    /* 圣诞树：左侧约 1/3 屏宽（80px），下移贴近底边（120 高 + y=104 -> 224） */
+    lcd_draw_bitmap(8, 104, TREE_IMG_WIDTH, TREE_IMG_HEIGHT, tree_img_bitmap, 0xFFFF, 0x0000);
     /* 右列标签与固定单位 */
     lcd_draw_string(x0, y1, "Temp:", 0xFFFF, 0x0000);
     lcd_draw_string(x0, y2, "Hum:", 0xFFFF, 0x0000);
