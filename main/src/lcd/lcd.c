@@ -812,7 +812,7 @@ static void lcd_format_value(int value, bool valid, int max, char *out)
  * 由 LCD 任务在队列等待超时的间隙推进（单任务绘制，无竞态）。
  * ============================================================ */
 #define SNOW_MAX_FLAKES 90U
-#define SNOW_FRAME_MS   200U   /* 动画帧间隔*/
+#define SNOW_FRAME_MS   150U   /* 动画帧间隔*/
 #define SNOW_STEP_PX    1U    /* 每帧下落像素数 */
 #define SNOW_SPAWN_PCT  45U    /* 每帧生成新雪点的概率(%) */
 
@@ -866,6 +866,56 @@ static void scene_set(uint16_t tx, uint16_t ty)
     }
 }
 
+/* 生成区防重叠：新雪与已有雪在顶部生成带内做矩形相交检测，
+ * 重叠则换随机 x 重试，重试耗尽则本帧放弃生成。 */
+#define SNOW_SPAWN_TRIES 8U
+#define SNOW_GAP_PX      2U   /* 雪点间最小间隙 */
+
+/* 顶部生成带内是否有小雪点占位（x 距离小于 1+间隙 且 y 仍在顶部带内） */
+static bool snow_top_blocked(uint16_t x)
+{
+    uint16_t i;
+
+    for (i = 0; i < SNOW_MAX_FLAKES; i++) {
+        if (s_snow[i].active &&
+            s_snow[i].y < SNOW_AREA_Y + SNOWFLAKE_H + SNOW_GAP_PX) {
+            uint16_t dx = (s_snow[i].x > x) ? (s_snow[i].x - x) : (x - s_snow[i].x);
+
+            if (dx <= SNOW_GAP_PX) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/* 顶部生成带内是否有大雪花占位（9x9 包围盒 + 间隙相交） */
+static bool big_top_blocked(uint16_t x)
+{
+    uint16_t i;
+
+    for (i = 0; i < BIG_FLAKE_MAX; i++) {
+        if (s_big_flakes[i].active &&
+            s_big_flakes[i].y < SNOW_AREA_Y + SNOWFLAKE_H + SNOW_GAP_PX) {
+            /* x 区间 [x, x+9) 与 [fx-gap, fx+9+gap) 相交 */
+            if (x + SNOWFLAKE_W + SNOW_GAP_PX > s_big_flakes[i].x &&
+                s_big_flakes[i].x + SNOWFLAKE_W + SNOW_GAP_PX > x) {
+                return true;
+            }
+        }
+    }
+    /* 与顶部小雪点：点落在雪花包围盒+间隙内 */
+    for (i = 0; i < SNOW_MAX_FLAKES; i++) {
+        if (s_snow[i].active &&
+            s_snow[i].y < SNOW_AREA_Y + SNOWFLAKE_H + SNOW_GAP_PX &&
+            s_snow[i].x + SNOW_GAP_PX >= x &&
+            s_snow[i].x < x + SNOWFLAKE_W + SNOW_GAP_PX) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /**
  * @brief 推进一帧雪：更新雪点/雪花位置 -> 内存合成（树+雪）-> 整块一次上屏。
  *
@@ -878,13 +928,22 @@ static void snow_step(void)
     uint16_t row;
     uint16_t col;
 
-    /* 1) 生成/推进小雪点 */
+    /* 1) 生成/推进小雪点（重叠则换 x 重试，耗尽则本帧不生成） */
     if ((snow_rand() % 100U) < SNOW_SPAWN_PCT) {
         for (i = 0; i < SNOW_MAX_FLAKES; i++) {
             if (!s_snow[i].active) {
-                s_snow[i].x = SNOW_AREA_X + (snow_rand() % SNOW_AREA_W);
-                s_snow[i].y = SNOW_AREA_Y;
-                s_snow[i].active = true;
+                uint16_t t;
+
+                for (t = 0; t < SNOW_SPAWN_TRIES; t++) {
+                    uint16_t nx = SNOW_AREA_X + (snow_rand() % SNOW_AREA_W);
+
+                    if (!snow_top_blocked(nx) && !big_top_blocked(nx)) {
+                        s_snow[i].x = nx;
+                        s_snow[i].y = SNOW_AREA_Y;
+                        s_snow[i].active = true;
+                        break;
+                    }
+                }
                 break;
             }
         }
@@ -899,14 +958,23 @@ static void snow_step(void)
         }
     }
 
-    /* 2) 生成/推进大雪花 */
+    /* 2) 生成/推进大雪花（重叠则换 x 重试，耗尽则本帧不生成） */
     if ((snow_rand() % 100U) < BIG_FLAKE_SPAWN_PCT) {
         for (i = 0; i < BIG_FLAKE_MAX; i++) {
             if (!s_big_flakes[i].active) {
-                s_big_flakes[i].x = SNOW_AREA_X +
-                    (snow_rand() % (SNOW_AREA_W - SNOWFLAKE_W + 1));
-                s_big_flakes[i].y = SNOW_AREA_Y;
-                s_big_flakes[i].active = true;
+                uint16_t t;
+
+                for (t = 0; t < SNOW_SPAWN_TRIES; t++) {
+                    uint16_t nx = SNOW_AREA_X +
+                        (snow_rand() % (SNOW_AREA_W - SNOWFLAKE_W + 1));
+
+                    if (!big_top_blocked(nx)) {
+                        s_big_flakes[i].x = nx;
+                        s_big_flakes[i].y = SNOW_AREA_Y;
+                        s_big_flakes[i].active = true;
+                        break;
+                    }
+                }
                 break;
             }
         }
