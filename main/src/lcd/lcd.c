@@ -14,6 +14,7 @@
 #include "font.h"
 #include "sensor_data.h"
 #include "tree_img.h"
+#include "snowflake_img.h"
 
 #define QOS_LOG_TAG LOG_TAG_DEMO
 
@@ -864,6 +865,99 @@ static void snow_restore(uint16_t x, uint16_t y, uint16_t h)
     }
 }
 
+/* ---- 大雪花（9x9 六臂线条）：最多 4 片同屏，30%/帧生成，随机 x 下落 ---- */
+#define BIG_FLAKE_MAX       4U
+#define BIG_FLAKE_SPAWN_PCT 30U
+
+typedef struct {
+    uint16_t x;      /* 左上角 */
+    uint16_t y;
+    bool active;
+} big_flake_t;
+
+static big_flake_t s_big_flakes[BIG_FLAKE_MAX];
+
+/* 按树位图还原一块 9x9 区域（逐行 9px，树区外补黑） */
+static void big_flake_restore(uint16_t x, uint16_t y)
+{
+    uint16_t row;
+    uint16_t col;
+
+    for (row = 0; row < SNOWFLAKE_H; row++) {
+        uint16_t py = y + row;
+
+        for (col = 0; col < SNOWFLAKE_W; col++) {
+            uint16_t px = x + col;
+            uint16_t fg = 0x0000;
+
+            if (py < SNOW_AREA_BOTTOM && px >= SNOW_AREA_X &&
+                px < SNOW_AREA_X + SNOW_AREA_W && py >= SNOW_AREA_Y) {
+                uint16_t ty = py - SNOW_AREA_Y;
+                uint16_t tx = px - SNOW_AREA_X;
+                uint8_t bits = tree_img_bitmap[ty * TREE_IMG_ROW_BYTES + (tx >> 3)];
+
+                fg = (bits & (0x80U >> (tx & 7))) ? 0xFFFF : 0x0000;
+            }
+            s_char_buf[col] = fg;
+        }
+        (void)lcd_draw(x, py, SNOWFLAKE_W, 1, s_char_buf);
+    }
+}
+
+/* 只画雪花的置位线条像素（透明背景，不遮树） */
+static void big_flake_draw(uint16_t x, uint16_t y)
+{
+    uint16_t row;
+    uint16_t col;
+    uint16_t white = 0xFFFF;
+
+    for (row = 0; row < SNOWFLAKE_H; row++) {
+        uint16_t bits = ((uint16_t)snowflake_bitmap[row * SNOWFLAKE_ROW_BYTES] << 8) |
+                        snowflake_bitmap[row * SNOWFLAKE_ROW_BYTES + 1];
+
+        for (col = 0; col < SNOWFLAKE_W; col++) {
+            if (bits & (0x100U >> col)) {
+                s_char_buf[0] = white;
+                (void)lcd_draw(x + col, y + row, 1, 1, s_char_buf);
+            }
+        }
+    }
+}
+
+/**
+ * @brief 推进一帧大雪花：30% 概率顶部随机生成（最多4片），
+ *        擦旧位置还原树像素后下落 1px，底边触树底消失。
+ */
+static void big_flake_step(void)
+{
+    uint16_t i;
+
+    if ((snow_rand() % 100U) < BIG_FLAKE_SPAWN_PCT) {
+        for (i = 0; i < BIG_FLAKE_MAX; i++) {
+            if (!s_big_flakes[i].active) {
+                s_big_flakes[i].x = SNOW_AREA_X +
+                    (snow_rand() % (SNOW_AREA_W - SNOWFLAKE_W + 1));
+                s_big_flakes[i].y = SNOW_AREA_Y;
+                s_big_flakes[i].active = true;
+                break;
+            }
+        }
+    }
+
+    for (i = 0; i < BIG_FLAKE_MAX; i++) {
+        if (!s_big_flakes[i].active) {
+            continue;
+        }
+        big_flake_restore(s_big_flakes[i].x, s_big_flakes[i].y);
+        s_big_flakes[i].y += 1;
+        if (s_big_flakes[i].y + SNOWFLAKE_H >= SNOW_AREA_BOTTOM) {
+            s_big_flakes[i].active = false;
+            continue;
+        }
+        big_flake_draw(s_big_flakes[i].x, s_big_flakes[i].y);
+    }
+}
+
 /**
  * @brief 推进一帧雪花：擦旧位置（还原树像素）-> 下落 -> 画新位置。
  *
@@ -899,6 +993,8 @@ static void snow_step(void)
         s_char_buf[0] = white;
         (void)lcd_draw(s_snow[i].x, s_snow[i].y, 1, 1, s_char_buf);
     }
+
+    big_flake_step();
 }
 
 /**
