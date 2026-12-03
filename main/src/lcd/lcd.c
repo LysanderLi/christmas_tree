@@ -429,8 +429,8 @@ bool lcd_draw(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_t *pi
         return false;
     }
     start_ms = qosa_get_system_time_milliseconds();
-    QLOGD("[tree] lcd: draw (%u,%u) %ux%u start", (unsigned int)x, (unsigned int)y,
-          (unsigned int)w, (unsigned int)h);
+    // QLOGD("[tree] lcd: draw (%u,%u) %ux%u start", (unsigned int)x, (unsigned int)y,
+    //       (unsigned int)w, (unsigned int)h);
     if (!st7789_begin_pixels(x, y, x + w - 1, y + h - 1)) {
         QLOGE("[tree] lcd: draw set window failed");
         return false;
@@ -453,8 +453,8 @@ bool lcd_draw(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_t *pi
     }
     st7789_end_pixels();
     if (ok) {
-        QLOGD("[tree] lcd: refresh %u px done in %u ms", (unsigned int)total,
-              (unsigned int)(qosa_get_system_time_milliseconds() - start_ms));
+        // QLOGD("[tree] lcd: refresh %u px done in %u ms", (unsigned int)total,
+        //       (unsigned int)(qosa_get_system_time_milliseconds() - start_ms));
     } else {
         QLOGE("[tree] lcd: refresh failed after %u/%u px", (unsigned int)done, (unsigned int)total);
     }
@@ -511,8 +511,8 @@ bool lcd_fill(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color)
     }
     st7789_end_pixels();
     if (ok) {
-        QLOGD("[tree] lcd: refresh %u px done in %u ms", (unsigned int)total,
-              (unsigned int)(qosa_get_system_time_milliseconds() - start_ms));
+        // QLOGD("[tree] lcd: refresh %u px done in %u ms", (unsigned int)total,
+        //       (unsigned int)(qosa_get_system_time_milliseconds() - start_ms));
     } else {
         QLOGE("[tree] lcd: refresh failed after %u/%u px", (unsigned int)done, (unsigned int)total);
     }
