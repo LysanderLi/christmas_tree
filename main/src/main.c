@@ -10,6 +10,7 @@
 
 #include "lcd.h"
 #include "aht20.h"
+#include "light_sensor.h"
 #include "sensor_data.h"
 #include "qosa_dev_eigen.h"
 #include "unirtos_app_init_registry.h"
@@ -40,6 +41,7 @@ static void christmas_tree_boot_task(void *argv)
     if (sensor_data_init()) {
         lcd_app_start();
         aht20_app_start();
+        light_sensor_app_start();
         QLOGI("[tree] main: tasks started");
     } else {
         QLOGE("[tree] main: sensor queue init failed, abort");

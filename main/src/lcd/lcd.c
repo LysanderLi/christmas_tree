@@ -28,7 +28,7 @@
 #define SNOW_SPAWN_PCT      45U   /* 每帧生成新小雪点的概率(%) */
 #define BIG_FLAKE_MAX       4U    /* 大雪花(9x9)最大同屏数量 */
 #define BIG_FLAKE_SPAWN_PCT 10U   /* 每帧生成新大雪花的概率(%) */
-#define SNOW_SPAWN_TRIES    8U    /* 生成时防重叠的随机重试次数 */
+#define SNOW_SPAWN_TRIES    1U    /* 生成时防重叠的随机重试次数 */
 #define SNOW_GAP_PX         2U    /* 雪之间的最小间隙(px) */
 
 static qosa_gpio_num_e s_gpio_dc;

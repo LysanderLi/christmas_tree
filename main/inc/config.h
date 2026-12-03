@@ -70,4 +70,12 @@
 /* SCL 释放后等待变高（时钟拉伸）的最大轮询次数，超时放弃避免死等 */
 #define AHT20_BB_SCL_TIMEOUT_LOOPS 1000U
 
+/* =====================================================================
+ * 光敏模块（ADC 采集）
+ * ===================================================================== */
+#define LIGHT_ADC_CHANNEL QOSA_ADC0_CHANNEL /* 光敏输出接 ADC0 */
+/* ADC 量程：LEVEL_0 无分压最大1.6V；LEVEL_1 1/2分压最大3.2V；
+ * LEVEL_2 1/4分压最大3.3V。光敏分压输出若超1.6V需调高量程 */
+#define LIGHT_ADC_SCALE   QOSA_ADC_SCALE_LEVEL_1
+
 #endif /* CONFIG_H */
