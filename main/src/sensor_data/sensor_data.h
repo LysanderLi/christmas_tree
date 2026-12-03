@@ -35,4 +35,13 @@ void sensor_data_publish(const sensor_data_t *data);
  */
 bool sensor_data_get(sensor_data_t *out);
 
+/**
+ * @brief 带超时等待采样，供 LCD 任务在等待间隙驱动雪花动画。
+ *
+ * @param out 输出消息。
+ * @param timeout_ms 超时毫秒数。
+ * @return 1 收到消息；0 超时（正常，继续动画）；-1 队列未初始化/出错。
+ */
+int sensor_data_get_timeout(sensor_data_t *out, uint32_t timeout_ms);
+
 #endif /* SENSOR_DATA_H */

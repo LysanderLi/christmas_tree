@@ -805,6 +805,102 @@ static void lcd_format_value(int value, bool valid, int max, char *out)
     }
 }
 
+/* ============================================================
+ * 雪花动画：在圣诞树区域上方随机生成雪点，垂直下落，到树底消失。
+ * 由 LCD 任务在队列等待超时的间隙推进（单任务绘制，无竞态）。
+ * ============================================================ */
+#define SNOW_MAX_FLAKES 8U
+#define SNOW_FRAME_MS   120U   /* 动画帧间隔：每帧下落 2px */
+#define SNOW_STEP_PX    2U
+#define SNOW_SPAWN_PCT  45U    /* 每帧生成新雪点的概率(%) */
+
+/* 树绘制区域（与 lcd_task_entry 中 lcd_draw_bitmap 参数一致） */
+#define SNOW_AREA_X      20U
+#define SNOW_AREA_Y      60U
+#define SNOW_AREA_W      TREE_IMG_WIDTH
+#define SNOW_AREA_BOTTOM (SNOW_AREA_Y + TREE_IMG_HEIGHT)
+
+typedef struct {
+    uint16_t x;
+    uint16_t y;
+    bool active;
+} snow_flake_t;
+
+static snow_flake_t s_snow[SNOW_MAX_FLAKES];
+static uint32_t s_snow_rng = 0x5EED2026U;
+
+/* xorshift32：轻量伪随机，避免依赖 libc rand */
+static uint32_t snow_rand(void)
+{
+    uint32_t x = s_snow_rng;
+
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    s_snow_rng = x;
+    return x;
+}
+
+/* 恢复雪点旧位置下的树像素（1 像素宽竖条，高度 = 步长） */
+static void snow_restore(uint16_t x, uint16_t y, uint16_t h)
+{
+    uint16_t row;
+
+    for (row = 0; row < h; row++) {
+        uint16_t py = y + row;
+        uint16_t ty = py - SNOW_AREA_Y;
+        uint16_t tx = x - SNOW_AREA_X;
+        uint16_t fg;
+
+        if (py >= SNOW_AREA_BOTTOM) {
+            fg = 0x0000; /* 树区下方是纯黑背景 */
+        } else {
+            uint8_t bits = tree_img_bitmap[ty * TREE_IMG_ROW_BYTES + (tx >> 3)];
+
+            fg = (bits & (0x80U >> (tx & 7))) ? 0xFFFF : 0x0000;
+        }
+        s_char_buf[0] = fg;
+        (void)lcd_draw(x, py, 1, 1, s_char_buf);
+    }
+}
+
+/**
+ * @brief 推进一帧雪花：擦旧位置（还原树像素）-> 下落 -> 画新位置。
+ *
+ * 顶部随机生成，落到树底即消失；只写单像素列，SPI 开销极小。
+ */
+static void snow_step(void)
+{
+    uint16_t i;
+    uint16_t white = 0xFFFF;
+
+    /* 随机生成新雪点（找空槽） */
+    if ((snow_rand() % 100U) < SNOW_SPAWN_PCT) {
+        for (i = 0; i < SNOW_MAX_FLAKES; i++) {
+            if (!s_snow[i].active) {
+                s_snow[i].x = SNOW_AREA_X + (snow_rand() % SNOW_AREA_W);
+                s_snow[i].y = SNOW_AREA_Y;
+                s_snow[i].active = true;
+                break;
+            }
+        }
+    }
+
+    for (i = 0; i < SNOW_MAX_FLAKES; i++) {
+        if (!s_snow[i].active) {
+            continue;
+        }
+        snow_restore(s_snow[i].x, s_snow[i].y, SNOW_STEP_PX);
+        s_snow[i].y += SNOW_STEP_PX;
+        if (s_snow[i].y >= SNOW_AREA_BOTTOM) {
+            s_snow[i].active = false; /* 到树底消失 */
+            continue;
+        }
+        s_char_buf[0] = white;
+        (void)lcd_draw(s_snow[i].x, s_snow[i].y, 1, 1, s_char_buf);
+    }
+}
+
 /**
  * @brief LCD 任务主体：画静态界面，阻塞收消息，数值变化才重绘容器。
  *
@@ -860,10 +956,15 @@ static void lcd_task_entry(void *argv)
         sensor_data_t msg;
         char cur1[4];
         char cur2[4];
+        int got = sensor_data_get_timeout(&msg, SNOW_FRAME_MS);
 
-        if (!sensor_data_get(&msg)) {
+        if (got < 0) {
             QLOGE("[tree] lcd task: queue wait failed, task exits");
             break;
+        }
+        if (got == 0) {
+            snow_step(); /* 等待超时帧：推进雪花动画 */
+            continue;
         }
         lcd_format_value((int)(msg.temperature_tenths / 10), msg.valid, 99, cur1);
         lcd_format_value((int)(msg.humidity_tenths / 10U), msg.valid, 100, cur2);

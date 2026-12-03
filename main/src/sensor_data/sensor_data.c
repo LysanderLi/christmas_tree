@@ -46,3 +46,20 @@ bool sensor_data_get(sensor_data_t *out)
     }
     return qosa_msgq_wait(s_sensor_q, (qosa_uint8_t *)out, sizeof(sensor_data_t), QOSA_WAIT_FOREVER) == QOSA_OK;
 }
+
+int sensor_data_get_timeout(sensor_data_t *out, uint32_t timeout_ms)
+{
+    int ret;
+
+    if (s_sensor_q == QOSA_NULL || out == QOSA_NULL) {
+        return -1;
+    }
+    ret = qosa_msgq_wait(s_sensor_q, (qosa_uint8_t *)out, sizeof(sensor_data_t), timeout_ms);
+    if (ret == QOSA_OK) {
+        return 1;
+    }
+    if (ret == QOSA_ERROR_MSGQ_TIMEOUT_ERR) {
+        return 0;
+    }
+    return -1;
+}
