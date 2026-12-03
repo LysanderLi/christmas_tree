@@ -13,6 +13,7 @@
 #include "lcd.h"
 #include "font.h"
 #include "sensor_data.h"
+#include "tree_img.h"
 
 #define QOS_LOG_TAG LOG_TAG_DEMO
 
@@ -629,6 +630,43 @@ bool lcd_draw_string(uint16_t x, uint16_t y, const char *utf8, uint16_t fg, uint
     }
     return ok;
 }
+/**
+ * @brief 绘制任意尺寸单色位图（行优先，每行 (w+7)/8 字节，MSB 为最左像素）。
+ *
+ * 逐行展开为 RGB565 发送，复用静态字符缓冲（单任务绘制约定）。
+ *
+ * @param x 左上角列坐标。
+ * @param y 左上角行坐标。
+ * @param w 位图宽（像素），不超过 FONT_MAX_WIDTH * FONT_HEIGHT 缓冲上限/行。
+ * @param h 位图高（像素）。
+ * @param bitmap 位图数据，h * ((w+7)/8) 字节。
+ * @param fg 前景色（置位像素）。
+ * @param bg 背景色。
+ * @return true 表示绘制成功；false 表示参数非法或 SPI 失败。
+ */
+bool lcd_draw_bitmap(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
+                     const uint8_t *bitmap, uint16_t fg, uint16_t bg)
+{
+    uint16_t row_bytes = (w + 7) / 8;
+    uint16_t row;
+    uint16_t col;
+
+    if (bitmap == QOSA_NULL || w == 0 || h == 0 || w > FONT_MAX_WIDTH * FONT_HEIGHT) {
+        return false;
+    }
+    for (row = 0; row < h; row++) {
+        const uint8_t *src = bitmap + (uint32_t)row * row_bytes;
+
+        for (col = 0; col < w; col++) {
+            s_char_buf[col] = (src[col >> 3] & (0x80U >> (col & 7))) ? fg : bg;
+        }
+        if (!lcd_draw(x, y + row, w, 1, s_char_buf)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* ============================================================
  * LCD 显示任务：初始化界面后阻塞等待温湿度消息，变化才重绘
  * ============================================================ */
@@ -685,18 +723,21 @@ static void lcd_format_value(int value, bool valid, int max, char *out)
 /**
  * @brief LCD 任务主体：画静态界面，阻塞收消息，数值变化才重绘容器。
  *
- * 布局：两行等长 132px 居中，标签72 + 数字容器36 + 单位24，行距=字模高。
+ * 布局（240x240）：顶部标题 "Happy Christmas!" 居中；左侧 72x96 线框圣诞树；
+ * 右侧三行 Temp/Hum/Light，数字沿用 3 槽容器居中 + 单位固定；
+ * Light 暂为纯展示 on + 太阳图标。
  *
  * @param argv 未使用。
  */
 static void lcd_task_entry(void *argv)
 {
-    const uint16_t row_w = 3 * FONT_MAX_WIDTH + 3 * FONT_DIGIT_WIDTH + FONT_MAX_WIDTH;
-    const uint16_t x0 = (LCD_WIDTH - row_w) / 2;
-    const uint16_t vx = x0 + 3 * FONT_MAX_WIDTH;
+    /* 右列：标签 6 半宽字符(72) + 数字容器 36 + 单位 24 = 132 宽 */
+    const uint16_t x0 = 104;
+    const uint16_t vx = x0 + 6 * FONT_DIGIT_WIDTH;
     const uint16_t ux = vx + 3 * FONT_DIGIT_WIDTH;
-    const uint16_t y1 = (LCD_HEIGHT - 3 * FONT_HEIGHT) / 2;
-    const uint16_t y2 = y1 + 2 * FONT_HEIGHT;
+    const uint16_t y1 = 64;
+    const uint16_t y2 = 112;
+    const uint16_t y3 = 160;
     char prev1[4] = "--";
     char prev2[4] = "--";
 
@@ -706,15 +747,23 @@ static void lcd_task_entry(void *argv)
     if (!lcd_init()) {
         QLOGE("[tree] lcd task: init failed, task exits");
         s_lcd_task = QOSA_NULL;
-        qosa_task_delete(QOSA_NULL);
         return;
     }
     lcd_set_backlight(80);
     lcd_clear(0x0000);
-    lcd_draw_string(x0, y1, "温度：", 0xFFFF, 0x0000);
-    lcd_draw_string(x0, y2, "湿度：", 0xFFFF, 0x0000);
+    /* 标题：16 半宽字符 = 192px，水平居中 */
+    lcd_draw_string((LCD_WIDTH - 16 * FONT_DIGIT_WIDTH) / 2, 12, "Happy Christmas!", 0xFFFF, 0x0000);
+    /* 圣诞树：左侧，与右列数据区垂直对齐 */
+    lcd_draw_bitmap(16, 76, TREE_IMG_WIDTH, TREE_IMG_HEIGHT, tree_img_bitmap, 0xFFFF, 0x0000);
+    /* 右列标签与固定单位 */
+    lcd_draw_string(x0, y1, "Temp:", 0xFFFF, 0x0000);
+    lcd_draw_string(x0, y2, "Hum:", 0xFFFF, 0x0000);
+    lcd_draw_string(x0, y3, "Light:", 0xFFFF, 0x0000);
     lcd_draw_char(ux, y1, 0x2103, 0xFFFF, 0x0000); /* ℃ */
     lcd_draw_char(ux, y2, '%', 0xFFFF, 0x0000);
+    /* Light 纯展示：on + 太阳图标（后续接入真实灯光控制） */
+    lcd_draw_string(vx, y3, "on", 0xFFFF, 0x0000);
+    lcd_draw_char(ux, y3, 0x2600, 0xFFFF, 0x0000); /* ☀ */
     lcd_draw_value(vx, y1, "--");
     lcd_draw_value(vx, y2, "--");
     QLOGI("[tree] lcd task: static UI ready, waiting for samples");
@@ -740,8 +789,6 @@ static void lcd_task_entry(void *argv)
             prev2[0] = cur2[0]; prev2[1] = cur2[1]; prev2[2] = cur2[2];
         }
     }
-    s_lcd_task = QOSA_NULL;
-    qosa_task_delete(QOSA_NULL);
 }
 
 void lcd_app_start(void)

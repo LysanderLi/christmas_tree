@@ -128,6 +128,21 @@ bool lcd_draw_char(uint16_t x, uint16_t y, uint32_t ch, uint16_t fg, uint16_t bg
 bool lcd_draw_string(uint16_t x, uint16_t y, const char *utf8, uint16_t fg, uint16_t bg);
 
 /**
+ * @brief 绘制任意尺寸单色位图（行优先，每行 (w+7)/8 字节，MSB 为最左像素）。
+ *
+ * @param x 左上角列坐标。
+ * @param y 左上角行坐标。
+ * @param w 位图宽（像素）。
+ * @param h 位图高（像素）。
+ * @param bitmap 位图数据，h * ((w+7)/8) 字节。
+ * @param fg 前景色（置位像素）。
+ * @param bg 背景色。
+ * @return true 表示绘制成功；false 表示参数非法或 SPI 失败。
+ */
+bool lcd_draw_bitmap(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
+                     const uint8_t *bitmap, uint16_t fg, uint16_t bg);
+
+/**
  * @brief 创建 LCD 显示任务（初始化界面并阻塞接收温湿度消息刷新，仅创建一次）。
  */
 void lcd_app_start(void);

@@ -46,7 +46,6 @@ static void christmas_tree_boot_task(void *argv)
     }
 
     g_boot_task = QOSA_NULL;
-    qosa_task_delete(QOSA_NULL);
 }
 
 /**
