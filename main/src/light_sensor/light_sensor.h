@@ -13,7 +13,7 @@
 bool light_sensor_read(int *volt_mv);
 
 /**
- * @brief 创建光敏采集任务（200ms 周期读 ADC0 并打印，仅创建一次）。
+ * @brief 创建光敏采集任务（周期由 config.h 的 LIGHT_PERIOD_MS 配置，默认 200ms，仅创建一次）。
  */
 void light_sensor_app_start(void);
 

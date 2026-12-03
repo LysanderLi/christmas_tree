@@ -78,4 +78,7 @@
  * LEVEL_2 1/4分压最大3.3V。光敏分压输出若超1.6V需调高量程 */
 #define LIGHT_ADC_SCALE   QOSA_ADC_SCALE_LEVEL_1
 
+/* 电压采集/打印周期(ms)：越小刷新越快，日志量越大 */
+#define LIGHT_PERIOD_MS   200U
+
 #endif /* CONFIG_H */
