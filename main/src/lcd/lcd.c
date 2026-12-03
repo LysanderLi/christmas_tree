@@ -631,6 +631,31 @@ bool lcd_draw_string(uint16_t x, uint16_t y, const char *utf8, uint16_t fg, uint
     return ok;
 }
 /**
+ * @brief 计算 UTF-8 字符串按当前字库渲染的像素宽度（比例字宽累加）。
+ *
+ * @param utf8 UTF-8 字符串，空指针按 0 处理。
+ * @return 像素宽度；未收录字符按空格宽计。
+ */
+uint16_t lcd_string_width(const char *utf8)
+{
+    const char *s = utf8;
+    uint16_t w = 0;
+
+    if (utf8 == QOSA_NULL) {
+        return 0;
+    }
+    while (*s != '\0') {
+        uint32_t cp;
+        const font_glyph_t *glyph;
+
+        s += utf8_next(s, &cp);
+        glyph = font_get(cp);
+        w += (glyph != QOSA_NULL) ? glyph->width : font_get(' ')->width;
+    }
+    return w;
+}
+
+/**
  * @brief 绘制任意尺寸单色位图（行优先，每行 (w+7)/8 字节，MSB 为最左像素）。
  *
  * 逐行展开为 RGB565 发送，复用静态字符缓冲（单任务绘制约定）。
@@ -723,18 +748,18 @@ static void lcd_format_value(int value, bool valid, int max, char *out)
 /**
  * @brief LCD 任务主体：画静态界面，阻塞收消息，数值变化才重绘容器。
  *
- * 布局（240x240）：顶部标题 "Happy Christmas!" 居中；左侧 72x96 线框圣诞树；
- * 右侧三行 Temp/Hum/Light，数字沿用 3 槽容器居中 + 单位固定；
+ * 布局（240x240，复刻参考照片）：顶部标题居中；左侧 80x120 细节圣诞树
+ * （约占屏宽 1/3）；右侧三行 Temp/Hum/Light，标签后数值列/单位列固定对齐；
  * Light 暂为纯展示 on + 太阳图标。
  *
  * @param argv 未使用。
  */
 static void lcd_task_entry(void *argv)
 {
-    /* 右列：标签 6 半宽字符(72) + 数字容器 36 + 单位 24 = 132 宽 */
-    const uint16_t x0 = 104;
-    const uint16_t vx = x0 + 6 * FONT_DIGIT_WIDTH;
-    const uint16_t ux = vx + 3 * FONT_DIGIT_WIDTH;
+    /* 右列：标签起点 96，数值容器固定 160（3x12），单位固定 200 */
+    const uint16_t x0 = 96;
+    const uint16_t vx = 160;
+    const uint16_t ux = 200;
     const uint16_t y1 = 64;
     const uint16_t y2 = 112;
     const uint16_t y3 = 160;
@@ -751,10 +776,11 @@ static void lcd_task_entry(void *argv)
     }
     lcd_set_backlight(80);
     lcd_clear(0x0000);
-    /* 标题：16 半宽字符 = 192px，水平居中 */
-    lcd_draw_string((LCD_WIDTH - 16 * FONT_DIGIT_WIDTH) / 2, 12, "Happy Christmas!", 0xFFFF, 0x0000);
-    /* 圣诞树：左侧，与右列数据区垂直对齐 */
-    lcd_draw_bitmap(16, 76, TREE_IMG_WIDTH, TREE_IMG_HEIGHT, tree_img_bitmap, 0xFFFF, 0x0000);
+    /* 标题：按实际渲染宽度水平居中（比例字宽） */
+    lcd_draw_string((LCD_WIDTH - lcd_string_width("Happy Christmas!")) / 2, 12,
+                    "Happy Christmas!", 0xFFFF, 0x0000);
+    /* 圣诞树：左侧约 1/3 屏宽（80px），数据区垂直范围居中 */
+    lcd_draw_bitmap(8, 56, TREE_IMG_WIDTH, TREE_IMG_HEIGHT, tree_img_bitmap, 0xFFFF, 0x0000);
     /* 右列标签与固定单位 */
     lcd_draw_string(x0, y1, "Temp:", 0xFFFF, 0x0000);
     lcd_draw_string(x0, y2, "Hum:", 0xFFFF, 0x0000);

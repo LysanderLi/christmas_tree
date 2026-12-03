@@ -128,6 +128,14 @@ bool lcd_draw_char(uint16_t x, uint16_t y, uint32_t ch, uint16_t fg, uint16_t bg
 bool lcd_draw_string(uint16_t x, uint16_t y, const char *utf8, uint16_t fg, uint16_t bg);
 
 /**
+ * @brief 计算 UTF-8 字符串按当前字库渲染的像素宽度（比例字宽累加）。
+ *
+ * @param utf8 UTF-8 字符串。
+ * @return 像素宽度。
+ */
+uint16_t lcd_string_width(const char *utf8);
+
+/**
  * @brief 绘制任意尺寸单色位图（行优先，每行 (w+7)/8 字节，MSB 为最左像素）。
  *
  * @param x 左上角列坐标。
