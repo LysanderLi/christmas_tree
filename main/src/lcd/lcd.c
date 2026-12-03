@@ -809,7 +809,7 @@ static void lcd_format_value(int value, bool valid, int max, char *out)
  * 雪花动画：在圣诞树区域上方随机生成雪点，垂直下落，到树底消失。
  * 由 LCD 任务在队列等待超时的间隙推进（单任务绘制，无竞态）。
  * ============================================================ */
-#define SNOW_MAX_FLAKES 30U
+#define SNOW_MAX_FLAKES 90U
 #define SNOW_FRAME_MS   80U   /* 动画帧间隔*/
 #define SNOW_STEP_PX    1U    /* 每帧下落像素数 */
 #define SNOW_SPAWN_PCT  45U    /* 每帧生成新雪点的概率(%) */
