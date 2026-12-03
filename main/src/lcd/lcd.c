@@ -808,21 +808,21 @@ static void lcd_format_value(int value, bool valid, int max, char *out)
 /**
  * @brief LCD 任务主体：画静态界面，阻塞收消息，数值变化才重绘容器。
  *
- * 布局（240x240，复刻参考照片）：顶部标题居中；左侧 80x120 细节圣诞树
- * （约占屏宽 1/3）；右侧三行 Temp/Hum/Light，标签后数值列/单位列固定对齐；
- * Light 暂为纯展示 on + 太阳图标。
+ * 布局（240x240）：标题 "Christmas"（28px 墨迹）居右上区；
+ * 左半区（0~120）圣诞树水平垂直居中；右侧三行 Temp/Hum/Light
+ * 在标题下方均布，数值列/单位列固定对齐；Light 暂为纯展示 on + 太阳。
  *
  * @param argv 未使用。
  */
 static void lcd_task_entry(void *argv)
 {
-    /* 右列：标签起点 96，数值容器固定 160（3x12），单位固定 200 */
-    const uint16_t x0 = 96;
-    const uint16_t vx = 160;
-    const uint16_t ux = 200;
-    const uint16_t y1 = 104;
-    const uint16_t y2 = 152;
-    const uint16_t y3 = 200;
+    /* 右列：标签起点 124，数值容器固定 184（3x12），单位固定 216（216+24=240 贴右缘） */
+    const uint16_t x0 = 124;
+    const uint16_t vx = 184;
+    const uint16_t ux = 216;
+    const uint16_t y1 = 88;
+    const uint16_t y2 = 136;
+    const uint16_t y3 = 184;
     char prev1[4] = "--";
     char prev2[4] = "--";
 
@@ -836,11 +836,12 @@ static void lcd_task_entry(void *argv)
     }
     lcd_set_backlight(80);
     lcd_clear(0x0000);
-    /* 标题：28 高大字模，按实际渲染宽度水平居中，贴顶减少下方空白 */
-    lcd_draw_title((LCD_WIDTH - lcd_title_width("Happy Christmas!")) / 2, 4,
-                   "Happy Christmas!", 0xFFFF, 0x0000);
-    /* 圣诞树：左侧约 1/3 屏宽（80px），下移贴近底边（120 高 + y=104 -> 224） */
-    lcd_draw_bitmap(8, 104, TREE_IMG_WIDTH, TREE_IMG_HEIGHT, tree_img_bitmap, 0xFFFF, 0x0000);
+    /* 标题：右上区（右半区 120~240 水平居中），y=16 */
+    lcd_draw_title(120 + (120 - lcd_title_width("Christmas")) / 2, 16,
+                   "Christmas", 0xFFFF, 0x0000);
+    /* 圣诞树：左半区（0~120）水平居中，全屏垂直居中 */
+    lcd_draw_bitmap((120 - TREE_IMG_WIDTH) / 2, (LCD_HEIGHT - TREE_IMG_HEIGHT) / 2,
+                    TREE_IMG_WIDTH, TREE_IMG_HEIGHT, tree_img_bitmap, 0xFFFF, 0x0000);
     /* 右列标签与固定单位 */
     lcd_draw_string(x0, y1, "Temp:", 0xFFFF, 0x0000);
     lcd_draw_string(x0, y2, "Hum:", 0xFFFF, 0x0000);
