@@ -33,7 +33,7 @@
 
 /* ---------------- SPI 与复位时序 ---------------- */
 #define LCD_SPI_PORT          QOSA_SPI_PORT1     /* SPI 控制器端口，须与 MOSI/SCLK 复用功能匹配 */
-#define LCD_SPI_CLK           QOSA_SPI_CLK_6_5MHZ /* SPI 时钟频率；提高可加快刷屏，过高会导致花屏/丢数据 */
+#define LCD_SPI_CLK           QOSA_SPI_CLK_26MHZ /* SPI 时钟频率；提高可加快刷屏，过高会导致花屏/丢数据 */
 #define LCD_RESET_LOW_MS      20                 /* 复位低电平保持时长(ms)，过短复位不彻底 */
 #define LCD_RESET_RECOVERY_MS 120                /* 复位释放后等待时长(ms)，过短寄存器写入可能失败 */
 

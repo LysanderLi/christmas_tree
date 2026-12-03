@@ -1,5 +1,6 @@
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "qosa_def.h"
 #include "qosa_sys.h"
@@ -811,7 +812,7 @@ static void lcd_format_value(int value, bool valid, int max, char *out)
  * 由 LCD 任务在队列等待超时的间隙推进（单任务绘制，无竞态）。
  * ============================================================ */
 #define SNOW_MAX_FLAKES 90U
-#define SNOW_FRAME_MS   80U   /* 动画帧间隔*/
+#define SNOW_FRAME_MS   200U   /* 动画帧间隔*/
 #define SNOW_STEP_PX    1U    /* 每帧下落像素数 */
 #define SNOW_SPAWN_PCT  45U    /* 每帧生成新雪点的概率(%) */
 
@@ -842,27 +843,6 @@ static uint32_t snow_rand(void)
     return x;
 }
 
-/* 恢复雪点旧位置下的树像素：整条 1xh 一次写入（单次窗口设置） */
-static void snow_restore(uint16_t x, uint16_t y, uint16_t h)
-{
-    uint16_t row;
-    uint16_t tx = x - SNOW_AREA_X;
-
-    for (row = 0; row < h; row++) {
-        uint16_t py = y + row;
-
-        if (py >= SNOW_AREA_BOTTOM) {
-            s_char_buf[row] = 0x0000; /* 树区下方是纯黑背景 */
-        } else {
-            uint16_t ty = py - SNOW_AREA_Y;
-            uint8_t bits = tree_img_bitmap[ty * TREE_IMG_ROW_BYTES + (tx >> 3)];
-
-            s_char_buf[row] = (bits & (0x80U >> (tx & 7))) ? 0xFFFF : 0x0000;
-        }
-    }
-    (void)lcd_draw(x, y, 1, h, s_char_buf);
-}
-
 /* ---- 大雪花（9x9 六臂线条）：最多 4 片同屏，30%/帧生成，随机 x 下落 ---- */
 #define BIG_FLAKE_MAX       4U
 #define BIG_FLAKE_SPAWN_PCT 10U
@@ -875,71 +855,51 @@ typedef struct {
 
 static big_flake_t s_big_flakes[BIG_FLAKE_MAX];
 
-/* 按树位图还原整块 9x9 区域：一次窗口设置一次写入（消除逐行擦除闪烁） */
-static void big_flake_restore(uint16_t x, uint16_t y)
+/* 合成帧缓冲：树区单色位图副本（1=白），每帧在内存合成后整块上屏。
+ * 屏幕上不存在"擦了还没画"的中间态，从机制上消除闪烁。 */
+static uint8_t s_scene[TREE_IMG_HEIGHT * TREE_IMG_ROW_BYTES];
+
+static void scene_set(uint16_t tx, uint16_t ty)
 {
-    uint16_t row;
-    uint16_t col;
-
-    for (row = 0; row < SNOWFLAKE_H; row++) {
-        uint16_t py = y + row;
-
-        for (col = 0; col < SNOWFLAKE_W; col++) {
-            uint16_t px = x + col;
-            uint16_t fg = 0x0000;
-
-            if (py < SNOW_AREA_BOTTOM && px >= SNOW_AREA_X &&
-                px < SNOW_AREA_X + SNOW_AREA_W && py >= SNOW_AREA_Y) {
-                uint16_t ty = py - SNOW_AREA_Y;
-                uint16_t tx = px - SNOW_AREA_X;
-                uint8_t bits = tree_img_bitmap[ty * TREE_IMG_ROW_BYTES + (tx >> 3)];
-
-                fg = (bits & (0x80U >> (tx & 7))) ? 0xFFFF : 0x0000;
-            }
-            s_char_buf[row * SNOWFLAKE_W + col] = fg;
-        }
-    }
-    (void)lcd_draw(x, y, SNOWFLAKE_W, SNOWFLAKE_H, s_char_buf);
-}
-
-/* 画雪花线条：每行合并连续置位段为一次写入（透明背景，不遮树）。
- * 9 行最多 9 次窗口设置，替代原先 ~30 次单像素写入。 */
-static void big_flake_draw(uint16_t x, uint16_t y)
-{
-    uint16_t row;
-    uint16_t col;
-
-    for (row = 0; row < SNOWFLAKE_H; row++) {
-        uint16_t bits = ((uint16_t)snowflake_bitmap[row * SNOWFLAKE_ROW_BYTES] << 8) |
-                        snowflake_bitmap[row * SNOWFLAKE_ROW_BYTES + 1];
-
-        col = 0;
-        while (col < SNOWFLAKE_W) {
-            uint16_t run;
-
-            if (!(bits & (0x100U >> col))) {
-                col++;
-                continue;
-            }
-            run = 0;
-            while (col + run < SNOWFLAKE_W && (bits & (0x100U >> (col + run)))) {
-                s_char_buf[run] = 0xFFFF;
-                run++;
-            }
-            (void)lcd_draw(x + col, y + row, run, 1, s_char_buf);
-            col += run;
-        }
+    if (tx < TREE_IMG_WIDTH && ty < TREE_IMG_HEIGHT) {
+        s_scene[ty * TREE_IMG_ROW_BYTES + (tx >> 3)] |= (uint8_t)(0x80U >> (tx & 7));
     }
 }
 
 /**
- * @brief 推进一帧大雪花：30% 概率顶部随机生成（最多4片），
- *        擦旧位置还原树像素后下落 1px，底边触树底消失。
+ * @brief 推进一帧雪：更新雪点/雪花位置 -> 内存合成（树+雪）-> 整块一次上屏。
+ *
+ * 每帧固定传输 80x120 单色展开的 RGB565（分行发送，26MHz 下约 1ms），
+ * 无逐点擦写，无闪烁中间态。
  */
-static void big_flake_step(void)
+static void snow_step(void)
 {
     uint16_t i;
+    uint16_t row;
+    uint16_t col;
 
+    /* 1) 生成/推进小雪点 */
+    if ((snow_rand() % 100U) < SNOW_SPAWN_PCT) {
+        for (i = 0; i < SNOW_MAX_FLAKES; i++) {
+            if (!s_snow[i].active) {
+                s_snow[i].x = SNOW_AREA_X + (snow_rand() % SNOW_AREA_W);
+                s_snow[i].y = SNOW_AREA_Y;
+                s_snow[i].active = true;
+                break;
+            }
+        }
+    }
+    for (i = 0; i < SNOW_MAX_FLAKES; i++) {
+        if (!s_snow[i].active) {
+            continue;
+        }
+        s_snow[i].y += SNOW_STEP_PX;
+        if (s_snow[i].y >= SNOW_AREA_BOTTOM) {
+            s_snow[i].active = false;
+        }
+    }
+
+    /* 2) 生成/推进大雪花 */
     if ((snow_rand() % 100U) < BIG_FLAKE_SPAWN_PCT) {
         for (i = 0; i < BIG_FLAKE_MAX; i++) {
             if (!s_big_flakes[i].active) {
@@ -951,58 +911,52 @@ static void big_flake_step(void)
             }
         }
     }
-
     for (i = 0; i < BIG_FLAKE_MAX; i++) {
         if (!s_big_flakes[i].active) {
             continue;
         }
-        big_flake_restore(s_big_flakes[i].x, s_big_flakes[i].y);
         s_big_flakes[i].y += 1;
         if (s_big_flakes[i].y + SNOWFLAKE_H >= SNOW_AREA_BOTTOM) {
             s_big_flakes[i].active = false;
+        }
+    }
+
+    /* 3) 内存合成：树底图 + 雪点 + 雪花线条 */
+    memcpy(s_scene, tree_img_bitmap, sizeof(s_scene));
+    for (i = 0; i < SNOW_MAX_FLAKES; i++) {
+        if (s_snow[i].active) {
+            scene_set(s_snow[i].x - SNOW_AREA_X, s_snow[i].y - SNOW_AREA_Y);
+        }
+    }
+    for (i = 0; i < BIG_FLAKE_MAX; i++) {
+        uint16_t fr;
+        uint16_t fc;
+
+        if (!s_big_flakes[i].active) {
             continue;
         }
-        big_flake_draw(s_big_flakes[i].x, s_big_flakes[i].y);
-    }
-}
+        for (fr = 0; fr < SNOWFLAKE_H; fr++) {
+            uint16_t bits = ((uint16_t)snowflake_bitmap[fr * SNOWFLAKE_ROW_BYTES] << 8) |
+                            snowflake_bitmap[fr * SNOWFLAKE_ROW_BYTES + 1];
 
-/**
- * @brief 推进一帧雪花：擦旧位置（还原树像素）-> 下落 -> 画新位置。
- *
- * 顶部随机生成，落到树底即消失；只写单像素列，SPI 开销极小。
- */
-static void snow_step(void)
-{
-    uint16_t i;
-    uint16_t white = 0xFFFF;
-
-    /* 随机生成新雪点（找空槽） */
-    if ((snow_rand() % 100U) < SNOW_SPAWN_PCT) {
-        for (i = 0; i < SNOW_MAX_FLAKES; i++) {
-            if (!s_snow[i].active) {
-                s_snow[i].x = SNOW_AREA_X + (snow_rand() % SNOW_AREA_W);
-                s_snow[i].y = SNOW_AREA_Y;
-                s_snow[i].active = true;
-                break;
+            for (fc = 0; fc < SNOWFLAKE_W; fc++) {
+                if (bits & (0x100U >> fc)) {
+                    scene_set(s_big_flakes[i].x - SNOW_AREA_X + fc,
+                              s_big_flakes[i].y - SNOW_AREA_Y + fr);
+                }
             }
         }
     }
 
-    for (i = 0; i < SNOW_MAX_FLAKES; i++) {
-        if (!s_snow[i].active) {
-            continue;
-        }
-        snow_restore(s_snow[i].x, s_snow[i].y, SNOW_STEP_PX);
-        s_snow[i].y += SNOW_STEP_PX;
-        if (s_snow[i].y >= SNOW_AREA_BOTTOM) {
-            s_snow[i].active = false; /* 到树底消失 */
-            continue;
-        }
-        s_char_buf[0] = white;
-        (void)lcd_draw(s_snow[i].x, s_snow[i].y, 1, 1, s_char_buf);
-    }
+    /* 4) 整块上屏：逐行展开 RGB565，一次窗口一行（120 行命令，无中间态） */
+    for (row = 0; row < TREE_IMG_HEIGHT; row++) {
+        const uint8_t *src = s_scene + row * TREE_IMG_ROW_BYTES;
 
-    big_flake_step();
+        for (col = 0; col < TREE_IMG_WIDTH; col++) {
+            s_char_buf[col] = (src[col >> 3] & (0x80U >> (col & 7))) ? 0xFFFF : 0x0000;
+        }
+        (void)lcd_draw(SNOW_AREA_X, SNOW_AREA_Y + row, TREE_IMG_WIDTH, 1, s_char_buf);
+    }
 }
 
 /**
