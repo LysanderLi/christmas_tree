@@ -5,7 +5,7 @@
 
 /* 比例宽度单色字模，两种字高：
  * - 正文 24 高（ASCII 比例宽，数字固定 12；℃/%/太阳 24 宽）
- * - 标题 28 高（仅 "Happy Christmas!" 所需字符，比例宽）
+ * - 标题字模 32 行格（28px 墨迹 + 留白，仅标题所需字符，比例宽）
  * 行优先，每字节 MSB 为最左像素；bitmap 按最大尺寸分配。 */
 #define FONT_HEIGHT    24
 #define FONT_MAX_WIDTH 32
@@ -18,7 +18,7 @@
 typedef struct {
     uint32_t codepoint;           /* Unicode 码点 */
     uint8_t  width;               /* 实际像素宽度（比例） */
-    uint8_t  height;              /* 字模高度：24 或 28 */
+    uint8_t  height;              /* 字模高度：24 或 32 */
     uint8_t  bitmap[FONT_BYTES];  /* 点阵数据，行字节数 = (width+7)/8 */
 } font_glyph_t;
 
@@ -34,7 +34,7 @@ typedef struct {
 const font_glyph_t *font_get(uint32_t codepoint);
 
 /**
- * @brief 按 Unicode 码点查找 28 高标题字模（仅收录标题所需字符）。
+ * @brief 按 Unicode 码点查找 标题字模（32 行格，28px 墨迹）（仅收录标题所需字符）。
  *
  * @param codepoint Unicode 码点。
  * @return 字模指针；未收录返回 NULL。
