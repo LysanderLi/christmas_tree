@@ -842,32 +842,30 @@ static uint32_t snow_rand(void)
     return x;
 }
 
-/* 恢复雪点旧位置下的树像素（1 像素宽竖条，高度 = 步长） */
+/* 恢复雪点旧位置下的树像素：整条 1xh 一次写入（单次窗口设置） */
 static void snow_restore(uint16_t x, uint16_t y, uint16_t h)
 {
     uint16_t row;
+    uint16_t tx = x - SNOW_AREA_X;
 
     for (row = 0; row < h; row++) {
         uint16_t py = y + row;
-        uint16_t ty = py - SNOW_AREA_Y;
-        uint16_t tx = x - SNOW_AREA_X;
-        uint16_t fg;
 
         if (py >= SNOW_AREA_BOTTOM) {
-            fg = 0x0000; /* 树区下方是纯黑背景 */
+            s_char_buf[row] = 0x0000; /* 树区下方是纯黑背景 */
         } else {
+            uint16_t ty = py - SNOW_AREA_Y;
             uint8_t bits = tree_img_bitmap[ty * TREE_IMG_ROW_BYTES + (tx >> 3)];
 
-            fg = (bits & (0x80U >> (tx & 7))) ? 0xFFFF : 0x0000;
+            s_char_buf[row] = (bits & (0x80U >> (tx & 7))) ? 0xFFFF : 0x0000;
         }
-        s_char_buf[0] = fg;
-        (void)lcd_draw(x, py, 1, 1, s_char_buf);
     }
+    (void)lcd_draw(x, y, 1, h, s_char_buf);
 }
 
 /* ---- 大雪花（9x9 六臂线条）：最多 4 片同屏，30%/帧生成，随机 x 下落 ---- */
 #define BIG_FLAKE_MAX       4U
-#define BIG_FLAKE_SPAWN_PCT 30U
+#define BIG_FLAKE_SPAWN_PCT 10U
 
 typedef struct {
     uint16_t x;      /* 左上角 */
@@ -877,7 +875,7 @@ typedef struct {
 
 static big_flake_t s_big_flakes[BIG_FLAKE_MAX];
 
-/* 按树位图还原一块 9x9 区域（逐行 9px，树区外补黑） */
+/* 按树位图还原整块 9x9 区域：一次窗口设置一次写入（消除逐行擦除闪烁） */
 static void big_flake_restore(uint16_t x, uint16_t y)
 {
     uint16_t row;
@@ -898,28 +896,38 @@ static void big_flake_restore(uint16_t x, uint16_t y)
 
                 fg = (bits & (0x80U >> (tx & 7))) ? 0xFFFF : 0x0000;
             }
-            s_char_buf[col] = fg;
+            s_char_buf[row * SNOWFLAKE_W + col] = fg;
         }
-        (void)lcd_draw(x, py, SNOWFLAKE_W, 1, s_char_buf);
     }
+    (void)lcd_draw(x, y, SNOWFLAKE_W, SNOWFLAKE_H, s_char_buf);
 }
 
-/* 只画雪花的置位线条像素（透明背景，不遮树） */
+/* 画雪花线条：每行合并连续置位段为一次写入（透明背景，不遮树）。
+ * 9 行最多 9 次窗口设置，替代原先 ~30 次单像素写入。 */
 static void big_flake_draw(uint16_t x, uint16_t y)
 {
     uint16_t row;
     uint16_t col;
-    uint16_t white = 0xFFFF;
 
     for (row = 0; row < SNOWFLAKE_H; row++) {
         uint16_t bits = ((uint16_t)snowflake_bitmap[row * SNOWFLAKE_ROW_BYTES] << 8) |
                         snowflake_bitmap[row * SNOWFLAKE_ROW_BYTES + 1];
 
-        for (col = 0; col < SNOWFLAKE_W; col++) {
-            if (bits & (0x100U >> col)) {
-                s_char_buf[0] = white;
-                (void)lcd_draw(x + col, y + row, 1, 1, s_char_buf);
+        col = 0;
+        while (col < SNOWFLAKE_W) {
+            uint16_t run;
+
+            if (!(bits & (0x100U >> col))) {
+                col++;
+                continue;
             }
+            run = 0;
+            while (col + run < SNOWFLAKE_W && (bits & (0x100U >> (col + run)))) {
+                s_char_buf[run] = 0xFFFF;
+                run++;
+            }
+            (void)lcd_draw(x + col, y + row, run, 1, s_char_buf);
+            col += run;
         }
     }
 }
