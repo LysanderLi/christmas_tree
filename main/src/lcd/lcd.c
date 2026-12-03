@@ -816,10 +816,10 @@ static void lcd_format_value(int value, bool valid, int max, char *out)
  */
 static void lcd_task_entry(void *argv)
 {
-    /* 右列：标签起点 124，数值容器固定 184（3x12），单位固定 216（216+24=240 贴右缘） */
-    const uint16_t x0 = 124;
-    const uint16_t vx = 184;
-    const uint16_t ux = 216;
+    /* 右列整体左移一个字宽(12)：标签 112，数值容器 172，单位 204（204+24=228，右侧留 12 边距） */
+    const uint16_t x0 = 112;
+    const uint16_t vx = 172;
+    const uint16_t ux = 204;
     const uint16_t y1 = 88;
     const uint16_t y2 = 136;
     const uint16_t y3 = 184;

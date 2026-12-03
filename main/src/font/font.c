@@ -206,6 +206,15 @@ const font_glyph_t *font_get(uint32_t codepoint)
 {
     unsigned int i;
 
+    /* 单位/图标符号优先取 24 宽全宽版本（ASCII 表里的 % 是窄体，
+     * 作单位显示时笔画不全），其余字符走比例宽度表 */
+    if (codepoint == 0x2103 || codepoint == 0x2600 || codepoint == '%') {
+        for (i = 0; i < sizeof(s_font_table) / sizeof(s_font_table[0]); i++) {
+            if (s_font_table[i].codepoint == codepoint && s_font_table[i].width == 24) {
+                return &s_font_table[i];
+            }
+        }
+    }
     for (i = 0; i < sizeof(s_font_table) / sizeof(s_font_table[0]); i++) {
         if (s_font_table[i].codepoint == codepoint) {
             return &s_font_table[i];
