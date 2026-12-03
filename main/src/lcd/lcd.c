@@ -19,6 +19,18 @@
 
 #define QOS_LOG_TAG LOG_TAG_DEMO
 
+/* ============================================================
+ * 雪花动画可调参数（集中在此，便于修改）
+ * ============================================================ */
+#define SNOW_FRAME_MS       150U  /* 帧生成间隔(ms)：越小动画越快 */
+#define SNOW_MAX_FLAKES     90U   /* 小雪点最大同屏数量 */
+#define SNOW_STEP_PX        1U    /* 小雪点每帧下落像素数 */
+#define SNOW_SPAWN_PCT      45U   /* 每帧生成新小雪点的概率(%) */
+#define BIG_FLAKE_MAX       4U    /* 大雪花(9x9)最大同屏数量 */
+#define BIG_FLAKE_SPAWN_PCT 10U   /* 每帧生成新大雪花的概率(%) */
+#define SNOW_SPAWN_TRIES    8U    /* 生成时防重叠的随机重试次数 */
+#define SNOW_GAP_PX         2U    /* 雪之间的最小间隙(px) */
+
 static qosa_gpio_num_e s_gpio_dc;
 static qosa_gpio_num_e s_gpio_rst;
 static bool s_lcd_ready = false;
@@ -811,10 +823,7 @@ static void lcd_format_value(int value, bool valid, int max, char *out)
  * 雪花动画：在圣诞树区域上方随机生成雪点，垂直下落，到树底消失。
  * 由 LCD 任务在队列等待超时的间隙推进（单任务绘制，无竞态）。
  * ============================================================ */
-#define SNOW_MAX_FLAKES 90U
-#define SNOW_FRAME_MS   150U   /* 动画帧间隔*/
-#define SNOW_STEP_PX    1U    /* 每帧下落像素数 */
-#define SNOW_SPAWN_PCT  45U    /* 每帧生成新雪点的概率(%) */
+
 
 /* 树绘制区域（与 lcd_task_entry 中 lcd_draw_bitmap 参数一致） */
 #define SNOW_AREA_X      20U
@@ -844,8 +853,7 @@ static uint32_t snow_rand(void)
 }
 
 /* ---- 大雪花（9x9 六臂线条）：最多 4 片同屏，30%/帧生成，随机 x 下落 ---- */
-#define BIG_FLAKE_MAX       4U
-#define BIG_FLAKE_SPAWN_PCT 10U
+
 
 typedef struct {
     uint16_t x;      /* 左上角 */
@@ -868,8 +876,7 @@ static void scene_set(uint16_t tx, uint16_t ty)
 
 /* 生成区防重叠：新雪与已有雪在顶部生成带内做矩形相交检测，
  * 重叠则换随机 x 重试，重试耗尽则本帧放弃生成。 */
-#define SNOW_SPAWN_TRIES 8U
-#define SNOW_GAP_PX      2U   /* 雪点间最小间隙 */
+
 
 /* 顶部生成带内是否有小雪点占位（x 距离小于 1+间隙 且 y 仍在顶部带内） */
 static bool snow_top_blocked(uint16_t x)
