@@ -849,9 +849,9 @@ static void lcd_task_entry(void *argv)
     lcd_draw_char(ux, y1, 0x2103, 0xFFFF, 0x0000); /* ℃ */
     lcd_draw_char(ux, y2, '%', 0xFFFF, 0x0000);
     /* Light 纯展示：on + 太阳图标（后续接入真实灯光控制） */
-    /* on 右移 4px 与冒号拉开间距；太阳左移 6px 贴近 on */
-    lcd_draw_string(vx + 4, y3, "on", 0xFFFF, 0x0000);
-    lcd_draw_char(ux - 6, y3, 0x2600, 0xFFFF, 0x0000); /* ☀ */
+    /* 太阳与上方 ℃/% 单位列对齐（ux）；on 紧贴其左（留 2px 间隙） */
+    lcd_draw_string(ux - 2 - lcd_string_width("on"), y3, "on", 0xFFFF, 0x0000);
+    lcd_draw_char(ux, y3, 0x2600, 0xFFFF, 0x0000); /* ☀ */
     lcd_draw_value(vx, y1, "--");
     lcd_draw_value(vx, y2, "--");
     QLOGI("[tree] lcd task: static UI ready, waiting for samples");
