@@ -656,7 +656,7 @@ uint16_t lcd_string_width(const char *utf8)
 }
 
 /**
- * @brief 用 32 高标题字模绘制一行 ASCII 文本（仅标题所需字符）。
+ * @brief 用 28 高标题字模绘制一行 ASCII 文本（仅标题所需字符）。
  *
  * @param x 起始列。
  * @param y 起始行。
@@ -670,7 +670,7 @@ static bool lcd_draw_title(uint16_t x, uint16_t y, const char *text, uint16_t fg
     uint16_t cx = x;
 
     while (*text != '\0') {
-        const font_glyph_t *glyph = font32_get((uint8_t)*text);
+        const font_glyph_t *glyph = font28_get((uint8_t)*text);
         uint32_t width;
         uint32_t row_bytes;
         uint32_t i;
@@ -707,7 +707,7 @@ static uint16_t lcd_title_width(const char *text)
     uint16_t w = 0;
 
     while (*text != '\0') {
-        const font_glyph_t *glyph = font32_get((uint8_t)*text);
+        const font_glyph_t *glyph = font28_get((uint8_t)*text);
 
         w += (glyph != QOSA_NULL) ? glyph->width : 0;
         text++;
@@ -820,9 +820,9 @@ static void lcd_task_entry(void *argv)
     const uint16_t x0 = 96;
     const uint16_t vx = 160;
     const uint16_t ux = 200;
-    const uint16_t y1 = 64;
-    const uint16_t y2 = 112;
-    const uint16_t y3 = 160;
+    const uint16_t y1 = 104;
+    const uint16_t y2 = 152;
+    const uint16_t y3 = 200;
     char prev1[4] = "--";
     char prev2[4] = "--";
 
@@ -836,7 +836,7 @@ static void lcd_task_entry(void *argv)
     }
     lcd_set_backlight(80);
     lcd_clear(0x0000);
-    /* 标题：32 高大字模，按实际渲染宽度水平居中，贴顶减少下方空白 */
+    /* 标题：28 高大字模，按实际渲染宽度水平居中，贴顶减少下方空白 */
     lcd_draw_title((LCD_WIDTH - lcd_title_width("Happy Christmas!")) / 2, 4,
                    "Happy Christmas!", 0xFFFF, 0x0000);
     /* 圣诞树：左侧约 1/3 屏宽（80px），下移贴近底边（120 高 + y=104 -> 224） */
