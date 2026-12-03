@@ -808,7 +808,7 @@ static void lcd_format_value(int value, bool valid, int max, char *out)
 /**
  * @brief LCD 任务主体：画静态界面，阻塞收消息，数值变化才重绘容器。
  *
- * 布局（240x240）：标题 "Christmas"（28px 墨迹）居右上区；
+ * 布局（240x240）：标题 "Christmas"（32px）居右上区偏左两个字宽；
  * 左半区（0~120）圣诞树水平垂直居中；右侧三行 Temp/Hum/Light
  * 在标题下方均布，数值列/单位列固定对齐；Light 暂为纯展示 on + 太阳。
  *
@@ -836,8 +836,8 @@ static void lcd_task_entry(void *argv)
     }
     lcd_set_backlight(80);
     lcd_clear(0x0000);
-    /* 标题：右上区（右半区 120~240 水平居中），y=16 */
-    lcd_draw_title(120 + (120 - lcd_title_width("Christmas")) / 2, 16,
+    /* 标题：右上区居中后左移两个字宽（2x16=32px），y=16 */
+    lcd_draw_title(120 + (120 - lcd_title_width("Christmas")) / 2 - 2 * 16, 16,
                    "Christmas", 0xFFFF, 0x0000);
     /* 圣诞树：左半区（0~120）水平居中，全屏垂直居中 */
     lcd_draw_bitmap((120 - TREE_IMG_WIDTH) / 2, (LCD_HEIGHT - TREE_IMG_HEIGHT) / 2,
