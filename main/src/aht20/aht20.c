@@ -293,11 +293,9 @@ static bool aht20_configure_bus(void)
     bb_delay();
 
     s_bus_ready = true;
-    if (LOG_AHT20_ENABLE) {
-        QLOGI("[tree] aht20: bit-bang I2C ready: SCL pin=%d gpio=%d SDA pin=%d gpio=%d",
-              (int)AHT20_BB_SCL_PIN, (int)s_scl_gpio, (int)AHT20_BB_SDA_PIN, (int)s_sda_gpio);
-    }
-    if (LOG_AHT20_ENABLE) QLOGI("[tree] aht20: idle levels: SCL=%d SDA=%d", (int)bb_scl_read(), (int)bb_sda_read());
+    QLOGI("[tree] aht20: bit-bang I2C ready: SCL pin=%d gpio=%d SDA pin=%d gpio=%d",
+          (int)AHT20_BB_SCL_PIN, (int)s_scl_gpio, (int)AHT20_BB_SDA_PIN, (int)s_sda_gpio);
+    QLOGI("[tree] aht20: idle levels: SCL=%d SDA=%d", (int)bb_scl_read(), (int)bb_sda_read());
     return true;
 }
 
@@ -394,7 +392,7 @@ static bool aht20_ensure_ready(void)
         qosa_task_sleep_ms(AHT20_CALIB_DELAY_MS);
     }
 
-    if (LOG_AHT20_ENABLE) QLOGI("[tree] aht20: ready, status=0x%02X", status);
+    QLOGI("[tree] aht20: ready, status=0x%02X", status);
     s_chip_ready = true;
     return true;
 }

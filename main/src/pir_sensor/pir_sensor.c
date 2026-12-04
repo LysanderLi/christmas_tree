@@ -51,7 +51,7 @@ bool pir_sensor_init(void)
         return false;
     }
     s_pin_ready = true;
-    if (LOG_PIR_ENABLE) QLOGI("[tree] pir: ready pin=%d gpio=%d", (int)PIR_OUT_PIN, (int)s_pir_gpio);
+    QLOGI("[tree] pir: ready pin=%d gpio=%d", (int)PIR_OUT_PIN, (int)s_pir_gpio);
     return true;
 }
 

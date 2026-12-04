@@ -79,7 +79,7 @@
 #define LIGHT_ADC_SCALE   QOSA_ADC_SCALE_LEVEL_1
 
 /* 电压采集/打印周期(ms)：越小刷新越快，日志量越大 */
-#define LIGHT_PERIOD_MS   200U
+#define LIGHT_PERIOD_MS   2000U
 
 /* =====================================================================
  * HC-SR501 人体红外感应（OUT 高=有人）
@@ -88,7 +88,7 @@
 #define PIR_OUT_PIN_FUNC 0  /* 引脚 22 功能0 = GPIO1（输入采集） */
 
 /* 电平采集周期(ms)：HC-SR501 输出保持秒级，200ms 足够捕捉 */
-#define PIR_PERIOD_MS    200U
+#define PIR_PERIOD_MS    2000U
 
 /* =====================================================================
  * 任务数据日志开关（1=开 0=关；仅控制 I/W/D 级数据日志，E 级错误不受控）

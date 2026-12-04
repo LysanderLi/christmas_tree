@@ -40,7 +40,7 @@ static bool light_adc_init(void)
         return false;
     }
     s_adc_ready = true;
-    if (LOG_LIGHT_ENABLE) QLOGI("[tree] light: ADC%d ready (scale=%d)", (int)LIGHT_ADC_CHANNEL, (int)scale);
+    QLOGI("[tree] light: ADC%d ready (scale=%d)", (int)LIGHT_ADC_CHANNEL, (int)scale);
     return true;
 }
 
