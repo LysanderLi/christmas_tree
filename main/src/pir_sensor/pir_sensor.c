@@ -51,7 +51,7 @@ bool pir_sensor_init(void)
         return false;
     }
     s_pin_ready = true;
-    QLOGI("[tree] pir: ready pin=%d gpio=%d", (int)PIR_OUT_PIN, (int)s_pir_gpio);
+    if (LOG_PIR_ENABLE) QLOGI("[tree] pir: ready pin=%d gpio=%d", (int)PIR_OUT_PIN, (int)s_pir_gpio);
     return true;
 }
 
@@ -81,10 +81,10 @@ static void pir_task_entry(void *argv)
 
             if (present != g_pir_person_present) {
                 g_pir_person_present = present;
-                QLOGI("[tree] pir: %s", present ? "person detected" : "person left");
+                if (LOG_PIR_ENABLE) QLOGI("[tree] pir: %s", present ? "person detected" : "person left");
             }
         } else {
-            QLOGW("[tree] pir: level read failed");
+            if (LOG_PIR_ENABLE) QLOGW("[tree] pir: level read failed");
         }
         qosa_task_sleep_ms(PIR_PERIOD_MS);
     }

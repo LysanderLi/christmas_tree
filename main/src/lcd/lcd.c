@@ -12,6 +12,7 @@
 #include "qosa_spi.h"
 #include "qosa_pwm.h"
 #include "lcd.h"
+#include "config.h"
 #include "font.h"
 #include "sensor_data.h"
 #include "tree_img.h"
@@ -156,7 +157,7 @@ static bool st7789_init(void)
                                  0x32, 0x40, 0x3B, 0x19, 0x18, 0x2A, 0x2E};
     bool ok = true;
 
-    QLOGI("[tree] lcd: panel reset + init sequence start");
+    if (LOG_LCD_ENABLE) QLOGI("[tree] lcd: panel reset + init sequence start");
     qosa_task_sleep_ms(100); /* 复位前先留一段上电稳定时间 */
     qosa_gpio_set_level(s_gpio_rst, QOSA_GPIO_LEVEL_LOW);
     qosa_task_sleep_ms(LCD_RESET_LOW_MS);
@@ -184,7 +185,7 @@ static bool st7789_init(void)
     }
     /* 显示开(0x29)推迟到 lcd_display_on()，避免显示随机 GRAM 内容 */
     qosa_task_sleep_ms(120);
-    QLOGI("[tree] lcd: panel init sequence done (madctl=0x%02x)", (unsigned int)LCD_MADCTL);
+    if (LOG_LCD_ENABLE) QLOGI("[tree] lcd: panel init sequence done (madctl=0x%02x)", (unsigned int)LCD_MADCTL);
     return true;
 }
 
@@ -261,7 +262,7 @@ static bool lcd_spi_init(void)
         QLOGE("[tree] lcd: spi set nss failed: 0x%x", (unsigned int)ret);
         return false;
     }
-    QLOGI("[tree] lcd: SPI ready (polling, CPOL0/CPHA0, hardware NSS)");
+    if (LOG_LCD_ENABLE) QLOGI("[tree] lcd: SPI ready (polling, CPOL0/CPHA0, hardware NSS)");
     return true;
 }
 
@@ -286,7 +287,7 @@ static bool lcd_backlight_init(void)
         return false;
     }
     (void)qosa_pwm_disable(LCD_BL_PWM_SEL);
-    QLOGI("[tree] lcd: backlight PWM%d ready (psc=%d period=%d)", LCD_BL_PWM_SEL, LCD_BL_PWM_PSC, LCD_BL_PWM_PERIOD);
+    if (LOG_LCD_ENABLE) QLOGI("[tree] lcd: backlight PWM%d ready (psc=%d period=%d)", LCD_BL_PWM_SEL, LCD_BL_PWM_PSC, LCD_BL_PWM_PERIOD);
     return true;
 }
 
@@ -307,7 +308,7 @@ bool lcd_init(void)
 
     /* ST7789 模块为 3.3V 逻辑电平，切换模块 GPIO 电源域 */
     if (qosa_gpio_set_voltage(VOL_3_30V) != QOSA_GPIO_SUCCESS) {
-        QLOGW("[tree] lcd: set GPIO voltage 3.3V failed");
+        if (LOG_LCD_ENABLE) QLOGW("[tree] lcd: set GPIO voltage 3.3V failed");
     }
 
     if (!lcd_set_pin_func(LCD_SCLK_PIN, LCD_SCLK_PIN_FUNC) ||
@@ -323,7 +324,7 @@ bool lcd_init(void)
         !lcd_output_gpio(LCD_RST_PIN, &s_gpio_rst, "RST")) {
         return false;
     }
-    QLOGI("[tree] lcd: gpio ready dc=%d rst=%d (CS=SPI1 hardware)", (int)s_gpio_dc, (int)s_gpio_rst);
+    if (LOG_LCD_ENABLE) QLOGI("[tree] lcd: gpio ready dc=%d rst=%d (CS=SPI1 hardware)", (int)s_gpio_dc, (int)s_gpio_rst);
 
     s_bl_ready = lcd_backlight_init();
 
@@ -336,7 +337,7 @@ bool lcd_init(void)
     }
 
     s_lcd_ready = true;
-    QLOGI("[tree] lcd: ready %dx%d offset=(%d,%d)", LCD_WIDTH, LCD_HEIGHT, LCD_X_OFFSET, LCD_Y_OFFSET);
+    if (LOG_LCD_ENABLE) QLOGI("[tree] lcd: ready %dx%d offset=(%d,%d)", LCD_WIDTH, LCD_HEIGHT, LCD_X_OFFSET, LCD_Y_OFFSET);
     return true;
 }
 
@@ -350,7 +351,7 @@ void lcd_display_on(void)
     if (s_lcd_ready && !s_display_on) {
         s_display_on = st7789_write(0x29, QOSA_NULL, 0);
         if (s_display_on) {
-            QLOGI("[tree] lcd: display on");
+            if (LOG_LCD_ENABLE) QLOGI("[tree] lcd: display on");
         } else {
             QLOGE("[tree] lcd: display on failed");
         }
@@ -367,7 +368,7 @@ void lcd_display_off(void)
     if (s_lcd_ready && s_display_on) {
         if (st7789_write(0x28, QOSA_NULL, 0)) {
             s_display_on = false;
-            QLOGI("[tree] lcd: display off");
+            if (LOG_LCD_ENABLE) QLOGI("[tree] lcd: display off");
         } else {
             QLOGE("[tree] lcd: display off failed");
         }
@@ -393,7 +394,7 @@ void lcd_set_backlight(uint8_t percent)
     if (percent > 100) {
         percent = 100;
     }
-    QLOGI("[tree] lcd: backlight %u%%", (unsigned int)percent);
+    if (LOG_LCD_ENABLE) QLOGI("[tree] lcd: backlight %u%%", (unsigned int)percent);
     if (percent == 0) {
         (void)qosa_pwm_disable(LCD_BL_PWM_SEL);
     } else {
@@ -423,9 +424,11 @@ bool lcd_draw(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_t *pi
 
     if (!s_lcd_ready || pixels == QOSA_NULL || w == 0 || h == 0 ||
         x + w > LCD_WIDTH || y + h > LCD_HEIGHT) {
-        QLOGW("[tree] lcd: draw rejected (ready=%d x=%u y=%u w=%u h=%u)",
-              (int)s_lcd_ready, (unsigned int)x, (unsigned int)y,
-              (unsigned int)w, (unsigned int)h);
+        if (LOG_LCD_ENABLE) {
+            QLOGW("[tree] lcd: draw rejected (ready=%d x=%u y=%u w=%u h=%u)",
+                  (int)s_lcd_ready, (unsigned int)x, (unsigned int)y,
+                  (unsigned int)w, (unsigned int)h);
+        }
         return false;
     }
     start_ms = qosa_get_system_time_milliseconds();
@@ -483,14 +486,18 @@ bool lcd_fill(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color)
 
     if (!s_lcd_ready || w == 0 || h == 0 ||
         x + w > LCD_WIDTH || y + h > LCD_HEIGHT) {
-        QLOGW("[tree] lcd: fill rejected (ready=%d x=%u y=%u w=%u h=%u)",
-              (int)s_lcd_ready, (unsigned int)x, (unsigned int)y,
-              (unsigned int)w, (unsigned int)h);
+        if (LOG_LCD_ENABLE) {
+            QLOGW("[tree] lcd: fill rejected (ready=%d x=%u y=%u w=%u h=%u)",
+                  (int)s_lcd_ready, (unsigned int)x, (unsigned int)y,
+                  (unsigned int)w, (unsigned int)h);
+        }
         return false;
     }
     start_ms = qosa_get_system_time_milliseconds();
-    QLOGD("[tree] lcd: fill (%u,%u) %ux%u color=0x%04x start", (unsigned int)x, (unsigned int)y,
-          (unsigned int)w, (unsigned int)h, (unsigned int)color);
+    if (LOG_LCD_ENABLE) {
+        QLOGD("[tree] lcd: fill (%u,%u) %ux%u color=0x%04x start", (unsigned int)x, (unsigned int)y,
+              (unsigned int)w, (unsigned int)h, (unsigned int)color);
+    }
     if (!st7789_begin_pixels(x, y, x + w - 1, y + h - 1)) {
         QLOGE("[tree] lcd: fill set window failed");
         return false;
@@ -552,7 +559,7 @@ bool lcd_draw_char(uint16_t x, uint16_t y, uint32_t ch, uint16_t fg, uint16_t bg
     uint32_t i;
 
     if (glyph == QOSA_NULL) {
-        QLOGW("[tree] lcd: glyph U+%04X not in font", (unsigned int)ch);
+        if (LOG_LCD_ENABLE) QLOGW("[tree] lcd: glyph U+%04X not in font", (unsigned int)ch);
         return false;
     }
     width = glyph->width;
@@ -629,7 +636,7 @@ bool lcd_draw_string(uint16_t x, uint16_t y, const char *utf8, uint16_t fg, uint
         glyph = font_get(cp);
         w = (glyph != QOSA_NULL) ? glyph->width : FONT_MAX_WIDTH;
         if (cx + w > LCD_WIDTH) {
-            QLOGW("[tree] lcd: string clipped at x=%u", (unsigned int)cx);
+            if (LOG_LCD_ENABLE) QLOGW("[tree] lcd: string clipped at x=%u", (unsigned int)cx);
             return false;
         }
         if (!lcd_draw_char(cx, y, cp, fg, bg)) {
@@ -690,7 +697,7 @@ static bool lcd_draw_title(uint16_t x, uint16_t y, const char *text, uint16_t fg
         uint32_t i;
 
         if (glyph == QOSA_NULL) {
-            QLOGW("[tree] lcd: title glyph '%c' missing", *text);
+            if (LOG_LCD_ENABLE) QLOGW("[tree] lcd: title glyph '%c' missing", *text);
             return false;
         }
         width = glyph->width;
@@ -1057,7 +1064,7 @@ static void lcd_task_entry(void *argv)
 
     (void)argv;
 
-    QLOGI("[tree] lcd task: init start");
+    if (LOG_LCD_ENABLE) QLOGI("[tree] lcd task: init start");
     if (!lcd_init()) {
         QLOGE("[tree] lcd task: init failed, task exits");
         s_lcd_task = QOSA_NULL;
@@ -1083,7 +1090,7 @@ static void lcd_task_entry(void *argv)
     lcd_draw_char(ux, y3, 0x2600, 0xFFFF, 0x0000); /* ☀ */
     lcd_draw_value(vx, y1, "--");
     lcd_draw_value(vx, y2, "--");
-    QLOGI("[tree] lcd task: static UI ready, waiting for samples");
+    if (LOG_LCD_ENABLE) QLOGI("[tree] lcd task: static UI ready, waiting for samples");
 
     while (1) {
         sensor_data_t msg;

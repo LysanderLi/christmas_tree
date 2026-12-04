@@ -40,7 +40,7 @@ static bool light_adc_init(void)
         return false;
     }
     s_adc_ready = true;
-    QLOGI("[tree] light: ADC%d ready (scale=%d)", (int)LIGHT_ADC_CHANNEL, (int)scale);
+    if (LOG_LIGHT_ENABLE) QLOGI("[tree] light: ADC%d ready (scale=%d)", (int)LIGHT_ADC_CHANNEL, (int)scale);
     return true;
 }
 
@@ -56,7 +56,7 @@ bool light_sensor_read(int *volt_mv)
         return false;
     }
     if (qosa_adc_get_volt(LIGHT_ADC_CHANNEL, volt_mv) != QOSA_ADC_SUCCESS) {
-        QLOGW("[tree] light: ADC read failed");
+        if (LOG_LIGHT_ENABLE) QLOGW("[tree] light: ADC read failed");
         return false;
     }
     return true;
@@ -75,7 +75,7 @@ static void light_task_entry(void *argv)
 
     while (1) {
         if (light_sensor_read(&volt)) {
-            QLOGI("[tree] light: %d mV", volt);
+            if (LOG_LIGHT_ENABLE) QLOGI("[tree] light: %d mV", volt);
         }
         qosa_task_sleep_ms(LIGHT_PERIOD_MS);
     }

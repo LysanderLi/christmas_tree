@@ -293,9 +293,11 @@ static bool aht20_configure_bus(void)
     bb_delay();
 
     s_bus_ready = true;
-    QLOGI("[tree] aht20: bit-bang I2C ready: SCL pin=%d gpio=%d SDA pin=%d gpio=%d",
-          (int)AHT20_BB_SCL_PIN, (int)s_scl_gpio, (int)AHT20_BB_SDA_PIN, (int)s_sda_gpio);
-    QLOGI("[tree] aht20: idle levels: SCL=%d SDA=%d", (int)bb_scl_read(), (int)bb_sda_read());
+    if (LOG_AHT20_ENABLE) {
+        QLOGI("[tree] aht20: bit-bang I2C ready: SCL pin=%d gpio=%d SDA pin=%d gpio=%d",
+              (int)AHT20_BB_SCL_PIN, (int)s_scl_gpio, (int)AHT20_BB_SDA_PIN, (int)s_sda_gpio);
+    }
+    if (LOG_AHT20_ENABLE) QLOGI("[tree] aht20: idle levels: SCL=%d SDA=%d", (int)bb_scl_read(), (int)bb_sda_read());
     return true;
 }
 
@@ -309,20 +311,20 @@ static bool aht20_write_command(uint8_t cmd, const uint8_t *params, uint32_t par
     bb_start();
     if (bb_write_byte(AHT20_ADDR_WRITE) != 0U) {
         bb_stop();
-        QLOGW("[tree] aht20: %s address NACK", name);
+        if (LOG_AHT20_ENABLE) QLOGW("[tree] aht20: %s address NACK", name);
         return false;
     }
 
     if (bb_write_byte(cmd) != 0U) {
         bb_stop();
-        QLOGW("[tree] aht20: %s command NACK", name);
+        if (LOG_AHT20_ENABLE) QLOGW("[tree] aht20: %s command NACK", name);
         return false;
     }
 
     for (i = 0U; i < param_len; i++) {
         if (bb_write_byte(params[i]) != 0U) {
             bb_stop();
-            QLOGW("[tree] aht20: %s param[%d] NACK", name, (int)i);
+            if (LOG_AHT20_ENABLE) QLOGW("[tree] aht20: %s param[%d] NACK", name, (int)i);
             return false;
         }
     }
@@ -346,7 +348,7 @@ static bool aht20_read_frame(uint8_t *buf, uint32_t len)
     bb_start();
     if (bb_write_byte(AHT20_ADDR_READ) != 0U) {
         bb_stop();
-        QLOGW("[tree] aht20: read address NACK");
+        if (LOG_AHT20_ENABLE) QLOGW("[tree] aht20: read address NACK");
         return false;
     }
 
@@ -392,7 +394,7 @@ static bool aht20_ensure_ready(void)
         qosa_task_sleep_ms(AHT20_CALIB_DELAY_MS);
     }
 
-    QLOGI("[tree] aht20: ready, status=0x%02X", status);
+    if (LOG_AHT20_ENABLE) QLOGI("[tree] aht20: ready, status=0x%02X", status);
     s_chip_ready = true;
     return true;
 }
@@ -427,7 +429,7 @@ static bool aht20_measure(aht20_sample_t *out)
     }
 
     if (!done) {
-        QLOGW("[tree] aht20: measurement still busy, status=0x%02X", rx_buf[0]);
+        if (LOG_AHT20_ENABLE) QLOGW("[tree] aht20: measurement still busy, status=0x%02X", rx_buf[0]);
         return false;
     }
 
@@ -448,8 +450,10 @@ static bool aht20_measure(aht20_sample_t *out)
     if (out->humidity_tenths > 1000U ||
         out->temperature_tenths < -400 ||
         out->temperature_tenths > 850) {
-        QLOGW("[tree] aht20: sample out of range: %02X %02X %02X %02X %02X %02X",
-              rx_buf[0], rx_buf[1], rx_buf[2], rx_buf[3], rx_buf[4], rx_buf[5]);
+        if (LOG_AHT20_ENABLE) {
+            QLOGW("[tree] aht20: sample out of range: %02X %02X %02X %02X %02X %02X",
+                  rx_buf[0], rx_buf[1], rx_buf[2], rx_buf[3], rx_buf[4], rx_buf[5]);
+        }
         return false;
     }
 
@@ -508,14 +512,16 @@ static void aht20_task_entry(void *argv)
             msg.temperature_tenths = sample.temperature_tenths;
             msg.humidity_tenths = sample.humidity_tenths;
             msg.valid = true;
-            QLOGI("[tree] aht20: T=%d.%d C RH=%u.%u %%",
-                  (int)(sample.temperature_tenths / 10), (int)(sample.temperature_tenths % 10),
-                  (unsigned int)(sample.humidity_tenths / 10U), (unsigned int)(sample.humidity_tenths % 10U));
+            if (LOG_AHT20_ENABLE) {
+                QLOGI("[tree] aht20: T=%d.%d C RH=%u.%u %%",
+                      (int)(sample.temperature_tenths / 10), (int)(sample.temperature_tenths % 10),
+                      (unsigned int)(sample.humidity_tenths / 10U), (unsigned int)(sample.humidity_tenths % 10U));
+            }
         } else {
             msg.temperature_tenths = 0;
             msg.humidity_tenths = 0;
             msg.valid = false;
-            QLOGW("[tree] aht20: read failed");
+            if (LOG_AHT20_ENABLE) QLOGW("[tree] aht20: read failed");
         }
         sensor_data_publish(&msg);
         qosa_task_sleep_ms(AHT20_TASK_PERIOD_MS);
