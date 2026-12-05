@@ -49,8 +49,22 @@ static uint16_t s_char_buf[FONT_MAX_WIDTH * 32]; /* 最大字模：32宽x32高�
  * @param len 待发送字节数。
  * @return true 表示发送成功，false 表示 SPI 写入失败（已打印错误日志）。
  */
+/* 灯带(SPI0)与 LCD(SPI1)可能共享底层控制器配置：每次传输前重申
+ * LCD 的时钟/帧格式/硬件 NSS，防止被灯带传输改走后 LCD 数据错乱。 */
+static void lcd_spi_reassert(void)
+{
+    qosa_spi_frame_format_e mode = QOSA_SPI_CLK_CPOL0_CPHA0;
+    qosa_spi_nss_mode_e nss = QOSA_SPI_NSS_MASTER_HARDWARE;
+    qosa_uint32_t clk = LCD_SPI_CLK;
+
+    (void)qosa_spi_ioctl(LCD_SPI_PORT, QOSA_SPI_IOCTL_SET_CLOCK_FREQUENCY, &clk);
+    (void)qosa_spi_ioctl(LCD_SPI_PORT, QOSA_SPI_IOCTL_SET_CLK_POLARITY_PHASE, &mode);
+    (void)qosa_spi_ioctl(LCD_SPI_PORT, QOSA_SPI_IOCTL_SET_NSS_MODE, &nss);
+}
+
 static bool lcd_spi_send(const uint8_t *data, uint32_t len)
 {
+    lcd_spi_reassert();
     if (qosa_spi_write(LCD_SPI_PORT, (void *)data, len) != QOSA_SPI_SUCCESS) {
         QLOGE("[tree] lcd: spi write %u bytes failed", (unsigned int)len);
         return false;
