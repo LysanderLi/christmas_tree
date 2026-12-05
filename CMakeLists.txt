@@ -32,6 +32,7 @@ target_include_directories(${target} PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/main/src/sensor_data
     ${CMAKE_CURRENT_SOURCE_DIR}/main/src/light_sensor
     ${CMAKE_CURRENT_SOURCE_DIR}/main/src/pir_sensor
+    ${CMAKE_CURRENT_SOURCE_DIR}/main/src/ws2812
 )
 
 # Add your source files here.

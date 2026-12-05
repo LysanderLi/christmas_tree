@@ -14,7 +14,7 @@
 #define LCD_MOSI_PIN 63 /* SPI 数据输出（主机->屏幕），接屏幕 SDA/SDI */
 #define LCD_SCLK_PIN 49 /* SPI 时钟，接屏幕 SCL/SCK */
 #define LCD_CS_PIN   64 /* 片选，硬件 SPI1_CS 自动控制，低有效，接屏幕 CS */
-#define LCD_DC_PIN   67 /* 数据/命令选择：低=命令字节，高=参数或像素，接屏幕 DC/RS */
+#define LCD_DC_PIN   25 /* 数据/命令选择：低=命令字节，高=参数或像素，接屏幕 DC/RS */
 #define LCD_RST_PIN  66 /* 硬件复位，低有效，接屏幕 RES/RST */
 #define LCD_BL_PIN   62 /* 背光，PWM 输出调亮度，接屏幕 BLK/BL */
 
@@ -24,7 +24,7 @@
 #define LCD_MOSI_PIN_FUNC 1 /* 引脚 63 复用为 SPI1_MOSI */
 #define LCD_SCLK_PIN_FUNC 1 /* 引脚 49 复用为 SPI1_SCLK */
 #define LCD_CS_PIN_FUNC   1 /* 引脚 64 复用为 SPI1_CS（硬件片选，随每次 spi_write 自动拉低/拉高） */
-#define LCD_DC_PIN_FUNC   0 /* 引脚 67 复用为 GPIO */
+#define LCD_DC_PIN_FUNC   0 /* 引脚 23 复用为 GPIO */
 #define LCD_RST_PIN_FUNC  0 /* 引脚 66 复用为 GPIO */
 #define LCD_BL_PIN_FUNC   5 /* 引脚 62 复用为 PWM0 */
 
@@ -97,5 +97,21 @@
 #define LOG_LIGHT_ENABLE 0 /* 光敏电压数据日志 */
 #define LOG_LCD_ENABLE   0 /* LCD 初始化/写数据日志 */
 #define LOG_PIR_ENABLE   1 /* 人体感应状态日志 */
+#define LOG_WS2812_ENABLE 1 /* 灯带开关/状态日志 */
+
+/* =====================================================================
+ * WS2812 灯带（240 灯，SPI0 4bit 编码）
+ * ===================================================================== */
+#define WS2812_LED_COUNT   240U  /* 灯带灯数 */
+#define WS2812_DATA_PIN    67    /* I2C_SCL 引脚，接灯带 DIN */
+#define WS2812_DATA_FUNC   1     /* 引脚 67 功能1 = SPI0_MOSI */
+#define WS2812_SPI_PORT    QOSA_SPI_PORT0
+#define WS2812_SPI_CLK     QOSA_SPI_CLK_3_25MHZ /* 4bit编码时序基准，勿随意改 */
+
+/* 效果速度控制 */
+#define WS2812_FRAME_MS    30U   /* 渲染帧间隔(ms)：越小刷新越快 */
+#define WS2812_HUE_STEP    2U    /* 每帧色相推进量：平移(颜色后移)速度 */
+#define WS2812_HUE_SPREAD  256U  /* 灯带覆盖色相范围：256=整圈彩虹，越小色带越宽 */
+#define WS2812_BRIGHTNESS  80U   /* 全局亮度 0~255 */
 
 #endif /* CONFIG_H */

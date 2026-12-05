@@ -1,0 +1,44 @@
+#ifndef WS2812_H
+#define WS2812_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+/**
+ * @brief 初始化 WS2812 灯带驱动（SPI 4bit 编码，引脚复用+驱动能力+端口）。
+ *
+ * @return true 表示就绪，false 表示初始化失败（已打印错误日志）。
+ */
+bool ws2812_init(void);
+
+/**
+ * @brief 发送一帧 RGB 数据到灯带（内部转 GRB 并做 4bit 编码）。
+ *
+ * @param rgb RGB888 数组，每灯 3 字节，长度至少 count*3。
+ * @param count 灯数，超过 WS2812_LED_COUNT 按上限截断。
+ * @return true 表示发送成功，false 表示未初始化/参数非法/SPI 失败。
+ */
+bool ws2812_show(const uint8_t *rgb, uint16_t count);
+
+/**
+ * @brief 灯带效果开关接口：true=开启炫彩流动，false=熄灭灯带。
+ *
+ * 线程安全，可从任意任务调用；效果任务据此启停渲染。
+ *
+ * @param on true 开，false 关。
+ */
+void ws2812_set_on(bool on);
+
+/**
+ * @brief 查询灯带当前开关状态。
+ *
+ * @return true 表示开。
+ */
+bool ws2812_is_on(void);
+
+/**
+ * @brief 创建灯带效果任务（炫彩+平移流动，仅创建一次）。
+ */
+void ws2812_app_start(void);
+
+#endif /* WS2812_H */

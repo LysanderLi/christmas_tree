@@ -12,6 +12,7 @@
 #include "aht20.h"
 #include "light_sensor.h"
 #include "pir_sensor.h"
+#include "ws2812.h"
 #include "sensor_data.h"
 #include "qosa_dev_eigen.h"
 #include "unirtos_app_init_registry.h"
@@ -44,6 +45,8 @@ static void christmas_tree_boot_task(void *argv)
         aht20_app_start();
         light_sensor_app_start();
         pir_sensor_app_start();
+        ws2812_app_start();
+        ws2812_set_on(true); /* 默认开启炫彩流动 */
         QLOGI("[tree] main: tasks started");
     } else {
         QLOGE("[tree] main: sensor queue init failed, abort");
