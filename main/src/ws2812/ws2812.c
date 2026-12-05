@@ -139,7 +139,7 @@ static bool ws_spi_reopen(void)
     if (!ws_mux_pin()) {
         return false;
     }
-    if (qosa_spi_init(WS2812_SPI_PORT, QOSA_SPI_TRANSMIT_POLLING, WS2812_SPI_CLK) != QOSA_SPI_SUCCESS) {
+    if (qosa_spi_init(WS2812_SPI_PORT, QOSA_SPI_TRANSMIT_DMA, WS2812_SPI_CLK) != QOSA_SPI_SUCCESS) {
         return false;
     }
     s_port_open = true;
@@ -264,6 +264,12 @@ bool ws2812_is_on(void)
 static qosa_task_t s_ws_task = QOSA_NULL;
 static uint8_t s_rgb[WS2812_LED_COUNT * 3];
 
+/* 相位用 8.8 定点累加：每帧推进 HUE_STEP_X256/256 个色相，
+ * 支持小于 1 的步进，高帧率下移动依然细腻无跳变 */
+#ifndef WS2812_HUE_STEP_X256
+#define WS2812_HUE_STEP_X256 128U /* 0.5 色相/帧 */
+#endif
+
 /**
  * @brief HSV 转 RGB（h:0~255 映射整圈色轮，s/v:0~255）。
  *
@@ -302,7 +308,7 @@ static void ws_hsv(uint8_t h, uint8_t s, uint8_t v, uint8_t *r, uint8_t *g, uint
  */
 static void ws_task_entry(void *argv)
 {
-    uint8_t phase = 0;
+    uint16_t phase = 0; /* 8.8 定点：高 8 位为色相 */
     bool was_on = false;
 
     (void)argv;
@@ -320,13 +326,14 @@ static void ws_task_entry(void *argv)
 
             for (i = 0; i < WS2812_LED_COUNT; i++) {
                 /* 灯 i 的色相 = 相位 + 位置比例；相位递增即颜色向后平移 */
-                uint8_t h = (uint8_t)(phase + (uint32_t)i * WS2812_HUE_SPREAD / WS2812_LED_COUNT);
+                uint8_t h = (uint8_t)((phase >> 8) +
+                                      (uint32_t)i * WS2812_HUE_SPREAD / WS2812_LED_COUNT);
 
                 ws_hsv(h, 255, WS2812_BRIGHTNESS,
                        &s_rgb[i * 3], &s_rgb[i * 3 + 1], &s_rgb[i * 3 + 2]);
             }
             (void)ws2812_show(s_rgb, WS2812_LED_COUNT);
-            phase = (uint8_t)(phase + WS2812_HUE_STEP);
+            phase = (uint16_t)(phase + WS2812_HUE_STEP_X256);
             was_on = true;
             qosa_task_sleep_ms(WS2812_FRAME_MS);
         } else {

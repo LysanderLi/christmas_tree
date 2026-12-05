@@ -109,9 +109,9 @@
 #define WS2812_SPI_CLK     QOSA_SPI_CLK_3_25MHZ /* 4bit编码时序基准，勿随意改 */
 
 /* 效果速度控制 */
-#define WS2812_FRAME_MS    30U   /* 渲染帧间隔(ms)：越小刷新越快 */
-#define WS2812_HUE_STEP    2U    /* 每帧色相推进量：平移(颜色后移)速度 */
+#define WS2812_FRAME_MS    16U   /* 渲染帧间隔(ms)：约60fps，越小越流畅 */
+#define WS2812_HUE_STEP_X256 128U /* 每帧色相推进量x256(8.8定点)：128=0.5色相/帧，平移速度 */
 #define WS2812_HUE_SPREAD  256U  /* 灯带覆盖色相范围：256=整圈彩虹，越小色带越宽 */
-#define WS2812_BRIGHTNESS  80U   /* 全局亮度 0~255 */
+#define WS2812_BRIGHTNESS  10U   /* 全局亮度 0~255 */
 
 #endif /* CONFIG_H */
