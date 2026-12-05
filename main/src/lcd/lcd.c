@@ -14,7 +14,7 @@
 #include "lcd.h"
 #include "config.h"
 #include "font.h"
-#include "sensor_data.h"
+#include "event_manager.h"
 #include "tree_img.h"
 #include "snowflake_img.h"
 
@@ -799,9 +799,57 @@ bool lcd_draw_bitmap(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
 }
 
 /* ============================================================
- * LCD 显示任务：初始化界面后阻塞等待温湿度消息，变化才重绘
+ * LCD 显示任务：订阅温湿度事件投入内部队列，任务带超时收队列，
+ * 等待间隙驱动雪花动画（保持单任务绘制约定）。
  * ============================================================ */
 #define LCD_TASK_STACK_SIZE 4096U
+#define LCD_SAMPLE_Q_DEPTH  4U
+
+static qosa_msgq_t s_sample_q = QOSA_NULL;
+
+/**
+ * @brief 温湿度事件回调：把采样投入 LCD 内部队列（不阻塞，满则丢弃）。
+ *
+ * 在 aht20 任务上下文执行，只做一次队列投递。
+ *
+ * @param id 事件 ID。
+ * @param data event_sensor_sample_t 指针。
+ */
+static void lcd_on_sample(event_id_e id, const void *data)
+{
+    const event_sensor_sample_t *evt = (const event_sensor_sample_t *)data;
+
+    (void)id;
+    if (s_sample_q != QOSA_NULL && evt != QOSA_NULL) {
+        if (qosa_msgq_release(s_sample_q, sizeof(*evt), (qosa_uint8_t *)evt, QOSA_NO_WAIT) != QOSA_OK) {
+            QLOGW("[tree] lcd: sample queue full, dropped");
+        }
+    }
+}
+
+/**
+ * @brief 带超时收一条采样：1=收到，0=超时（继续动画），-1=错误。
+ *
+ * @param out 输出采样。
+ * @param timeout_ms 超时毫秒。
+ * @return 见上。
+ */
+static int lcd_sample_wait(event_sensor_sample_t *out, uint32_t timeout_ms)
+{
+    int ret;
+
+    if (s_sample_q == QOSA_NULL) {
+        return -1;
+    }
+    ret = qosa_msgq_wait(s_sample_q, (qosa_uint8_t *)out, sizeof(*out), timeout_ms);
+    if (ret == QOSA_OK) {
+        return 1;
+    }
+    if (ret == QOSA_ERROR_MSGQ_TIMEOUT_ERR) {
+        return 0;
+    }
+    return -1;
+}
 
 static qosa_task_t s_lcd_task = QOSA_NULL;
 
@@ -1118,10 +1166,10 @@ static void lcd_task_entry(void *argv)
     QLOGI("[tree] lcd task: static UI ready, waiting for samples");
 
     while (1) {
-        sensor_data_t msg;
+        event_sensor_sample_t msg;
         char cur1[4];
         char cur2[4];
-        int got = sensor_data_get_timeout(&msg, SNOW_FRAME_MS);
+        int got = lcd_sample_wait(&msg, SNOW_FRAME_MS);
 
         if (got < 0) {
             QLOGE("[tree] lcd task: queue wait failed, task exits");
@@ -1152,6 +1200,13 @@ void lcd_app_start(void)
     if (s_lcd_task != QOSA_NULL) {
         return;
     }
+    if (s_sample_q == QOSA_NULL &&
+        qosa_msgq_create(&s_sample_q, sizeof(event_sensor_sample_t), LCD_SAMPLE_Q_DEPTH) != QOSA_OK) {
+        QLOGE("[tree] lcd: sample queue create failed");
+        s_sample_q = QOSA_NULL;
+        return;
+    }
+    (void)event_subscribe(EVT_SENSOR_SAMPLE, lcd_on_sample);
     ret = qosa_task_create(&s_lcd_task, LCD_TASK_STACK_SIZE, QOSA_PRIORITY_NORMAL, "lcd_ui",
                            lcd_task_entry, QOSA_NULL);
     if (ret != QOSA_OK) {

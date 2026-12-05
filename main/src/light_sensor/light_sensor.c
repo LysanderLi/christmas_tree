@@ -5,6 +5,7 @@
 #include "light_sensor.h"
 
 #include "config.h"
+#include "event_manager.h"
 #include "qosa_def.h"
 #include "qosa_sys.h"
 #include "qosa_adc.h"
@@ -75,6 +76,10 @@ static void light_task_entry(void *argv)
 
     while (1) {
         if (light_sensor_read(&volt)) {
+            event_light_level_t evt;
+
+            evt.volt_mv = volt;
+            event_publish(EVT_LIGHT_LEVEL, &evt);
             if (LOG_LIGHT_ENABLE) QLOGI("[tree] light: %d mV", volt);
         }
         qosa_task_sleep_ms(LIGHT_PERIOD_MS);

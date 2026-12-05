@@ -16,7 +16,7 @@
 
 #include "aht20.h"
 #include "config.h"
-#include "sensor_data.h"
+#include "event_manager.h"
 #include "qosa_def.h"
 #include "qosa_sys.h"
 #include "qosa_gpio.h"
@@ -497,7 +497,7 @@ static qosa_task_t s_aht20_task = QOSA_NULL;
 static void aht20_task_entry(void *argv)
 {
     aht20_sample_t sample;
-    sensor_data_t msg;
+    event_sensor_sample_t evt;
 
     (void)argv;
 
@@ -507,21 +507,21 @@ static void aht20_task_entry(void *argv)
 
     while (1) {
         if (aht20_read(&sample)) {
-            msg.temperature_tenths = sample.temperature_tenths;
-            msg.humidity_tenths = sample.humidity_tenths;
-            msg.valid = true;
+            evt.temperature_tenths = sample.temperature_tenths;
+            evt.humidity_tenths = sample.humidity_tenths;
+            evt.valid = true;
             if (LOG_AHT20_ENABLE) {
                 QLOGI("[tree] aht20: T=%d.%d C RH=%u.%u %%",
                       (int)(sample.temperature_tenths / 10), (int)(sample.temperature_tenths % 10),
                       (unsigned int)(sample.humidity_tenths / 10U), (unsigned int)(sample.humidity_tenths % 10U));
             }
         } else {
-            msg.temperature_tenths = 0;
-            msg.humidity_tenths = 0;
-            msg.valid = false;
+            evt.temperature_tenths = 0;
+            evt.humidity_tenths = 0;
+            evt.valid = false;
             if (LOG_AHT20_ENABLE) QLOGW("[tree] aht20: read failed");
         }
-        sensor_data_publish(&msg);
+        event_publish(EVT_SENSOR_SAMPLE, &evt);
         qosa_task_sleep_ms(AHT20_TASK_PERIOD_MS);
     }
 }

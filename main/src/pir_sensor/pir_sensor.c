@@ -6,6 +6,7 @@
 #include "pir_sensor.h"
 
 #include "config.h"
+#include "event_manager.h"
 #include "qosa_def.h"
 #include "qosa_sys.h"
 #include "qosa_gpio.h"
@@ -80,7 +81,11 @@ static void pir_task_entry(void *argv)
             bool present = (level == QOSA_GPIO_LEVEL_HIGH);
 
             if (present != g_pir_person_present) {
+                event_pir_state_t evt;
+
                 g_pir_person_present = present;
+                evt.present = present;
+                event_publish(EVT_PIR_CHANGED, &evt);
                 if (LOG_PIR_ENABLE) QLOGI("[tree] pir: %s", present ? "person detected" : "person left");
             }
         } else {

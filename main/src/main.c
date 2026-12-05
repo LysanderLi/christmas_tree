@@ -13,7 +13,8 @@
 #include "light_sensor.h"
 #include "pir_sensor.h"
 #include "ws2812.h"
-#include "sensor_data.h"
+#include "event_manager.h"
+#include "app_logic.h"
 #include "qosa_dev_eigen.h"
 #include "unirtos_app_init_registry.h"
 
@@ -40,16 +41,16 @@ static void christmas_tree_boot_task(void *argv)
         QLOGW("[tree] main: set GPIO voltage 3.3V failed");
     }
 
-    if (sensor_data_init()) {
+    if (event_manager_init()) {
+        app_logic_init(); /* 先订阅联动逻辑，再启动各任务 */
         lcd_app_start();
         aht20_app_start();
         light_sensor_app_start();
         pir_sensor_app_start();
-        ws2812_app_start();
-        ws2812_set_on(true); /* 默认开启炫彩流动 */
+        ws2812_app_start(); /* 灯带开关由 app_logic 按光敏/人体事件驱动 */
         QLOGI("[tree] main: tasks started");
     } else {
-        QLOGE("[tree] main: sensor queue init failed, abort");
+        QLOGE("[tree] main: event manager init failed, abort");
     }
 
     g_boot_task = QOSA_NULL;
