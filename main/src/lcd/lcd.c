@@ -49,10 +49,11 @@ static uint16_t s_char_buf[FONT_MAX_WIDTH * 32]; /* 最大字模：32宽x32高�
  * @param len 待发送字节数。
  * @return true 表示发送成功，false 表示 SPI 写入失败（已打印错误日志）。
  */
-/* 校验并恢复控制引脚的 GPIO 复用。
- * SPI0（灯带）初始化可能把整组 SPI0 引脚复用过去：66 号功能1 = SPI0_SSn0，
- * 会抢走 LCD RST 的 GPIO8 功能导致面板复位/黑屏；DC 同理防御。 */
-static void lcd_ensure_ctrl_pinmux(void)
+/* 发送前确认 RST 引脚(66)仍为 GPIO 复用。
+ * 已确认根因：qosa_spi_init(SPI0)（灯带）会把 66 号复用为 SPI0_SSn0，
+ * 抢走 LCD RST 的 GPIO8 功能使面板处于复位态而黑屏。
+ * SPI0/SPI1 控制器本身独立，无需重申时钟/帧格式，只校验并恢复引脚复用。 */
+static void lcd_ensure_rst_pinmux(void)
 {
     qosa_uint8_t func = 0xFF;
 
@@ -64,32 +65,11 @@ static void lcd_ensure_ctrl_pinmux(void)
         /* 复用恢复后确保 RST 输出高（非复位态） */
         (void)qosa_gpio_set_level(s_gpio_rst, QOSA_GPIO_LEVEL_HIGH);
     }
-    func = 0xFF;
-    if (qosa_pin_get_func((qosa_pin_num_e)LCD_DC_PIN, &func) == QOSA_PINCTRL_SUCCESS &&
-        func != LCD_DC_PIN_FUNC) {
-        QLOGW("[tree] lcd: DC pin %d remuxed to %d, restore %d",
-              LCD_DC_PIN, (int)func, LCD_DC_PIN_FUNC);
-        (void)qosa_pin_set_func(LCD_DC_PIN, LCD_DC_PIN_FUNC);
-    }
-}
-
-/* 灯带(SPI0)与 LCD(SPI1)可能共享底层控制器配置：每次传输前重申
- * LCD 的时钟/帧格式/硬件 NSS，并恢复可能被 SPI0 抢走的 RST/DC 复用。 */
-static void lcd_spi_reassert(void)
-{
-    qosa_spi_frame_format_e mode = QOSA_SPI_CLK_CPOL0_CPHA0;
-    qosa_spi_nss_mode_e nss = QOSA_SPI_NSS_MASTER_HARDWARE;
-    qosa_uint32_t clk = LCD_SPI_CLK;
-
-    lcd_ensure_ctrl_pinmux();
-    (void)qosa_spi_ioctl(LCD_SPI_PORT, QOSA_SPI_IOCTL_SET_CLOCK_FREQUENCY, &clk);
-    (void)qosa_spi_ioctl(LCD_SPI_PORT, QOSA_SPI_IOCTL_SET_CLK_POLARITY_PHASE, &mode);
-    (void)qosa_spi_ioctl(LCD_SPI_PORT, QOSA_SPI_IOCTL_SET_NSS_MODE, &nss);
 }
 
 static bool lcd_spi_send(const uint8_t *data, uint32_t len)
 {
-    lcd_spi_reassert();
+    lcd_ensure_rst_pinmux();
     if (qosa_spi_write(LCD_SPI_PORT, (void *)data, len) != QOSA_SPI_SUCCESS) {
         QLOGE("[tree] lcd: spi write %u bytes failed", (unsigned int)len);
         return false;
