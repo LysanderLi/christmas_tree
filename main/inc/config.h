@@ -102,7 +102,7 @@
 /* =====================================================================
  * WS2812 灯带（240 灯，SPI0 4bit 编码）
  * ===================================================================== */
-#define WS2812_LED_COUNT   240U  /* 灯带灯数 */
+#define WS2812_LED_COUNT   120U  /* 灯带灯数 */
 #define WS2812_DATA_PIN    67    /* I2C_SCL 引脚，接灯带 DIN */
 #define WS2812_DATA_FUNC   1     /* 引脚 67 功能1 = SPI0_MOSI */
 #define WS2812_SPI_PORT    QOSA_SPI_PORT0
@@ -112,6 +112,6 @@
 #define WS2812_FRAME_MS    16U   /* 渲染帧间隔(ms)：约60fps，越小越流畅 */
 #define WS2812_HUE_STEP_X256 128U /* 每帧色相推进量x256(8.8定点)：128=0.5色相/帧，平移速度 */
 #define WS2812_HUE_SPREAD  256U  /* 灯带覆盖色相范围：256=整圈彩虹，越小色带越宽 */
-#define WS2812_BRIGHTNESS  10U   /* 全局亮度 0~255 */
+#define WS2812_BRIGHTNESS  30U   /* 全局亮度 0~255 */
 
 #endif /* CONFIG_H */
