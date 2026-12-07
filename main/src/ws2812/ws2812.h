@@ -36,8 +36,30 @@ void ws2812_set_on(bool on);
  */
 bool ws2812_is_on(void);
 
+/* 灯光效果模式 */
+typedef enum {
+    WS_EFFECT_RAINBOW = 0, /* 炫彩彩虹流动 */
+    WS_EFFECT_CHASE,       /* 跑马灯：从头依次点亮 */
+    WS_EFFECT_BLINK,       /* 全带闪烁 */
+    WS_EFFECT_MAX
+} ws_effect_e;
+
 /**
- * @brief 创建灯带效果任务（炫彩+平移流动，仅创建一次）。
+ * @brief 设置灯光效果模式（运行时可切换，开关灯后保持当前模式）。
+ *
+ * @param effect 效果模式。
+ */
+void ws2812_set_effect(ws_effect_e effect);
+
+/**
+ * @brief 查询当前灯光效果模式。
+ *
+ * @return 当前模式。
+ */
+ws_effect_e ws2812_get_effect(void);
+
+/**
+ * @brief 创建灯带效果任务与模式切换按键中断（仅创建一次）。
  */
 void ws2812_app_start(void);
 

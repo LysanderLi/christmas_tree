@@ -13,8 +13,10 @@
 #include "config.h"
 #include "qosa_def.h"
 #include "qosa_sys.h"
+#include "qosa_rtc.h"
 #include "qosa_spi.h"
 #include "qosa_pinctrl.h"
+#include "qosa_gpio.h"
 #include "qosa_log.h"
 
 #define QOS_LOG_TAG LOG_TAG_DEMO
@@ -49,6 +51,38 @@ static qosa_mutex_t s_lock = QOSA_NULL;
 static bool s_ready = false;
 static bool s_port_open = false;
 static volatile bool s_strip_on = false;
+static volatile ws_effect_e s_effect = WS_EFFECT_RAINBOW;
+
+/* ---------- 效果/按键参数（config.h 优先） ---------- */
+#ifndef WS2812_CHASE_STEP_MS
+#define WS2812_CHASE_STEP_MS 20U  /* 跑马灯：每点亮一颗灯的间隔 */
+#endif
+#ifndef WS2812_BLINK_PERIOD_MS
+#define WS2812_BLINK_PERIOD_MS 500U /* 闪烁：半周期（亮/灭各此时长） */
+#endif
+#ifndef WS2812_KEY_PIN
+#define WS2812_KEY_PIN 50
+#endif
+#ifndef WS2812_KEY_PIN_FUNC
+#define WS2812_KEY_PIN_FUNC 0 /* GPIO37 */
+#endif
+
+void ws2812_set_effect(ws_effect_e effect)
+{
+    if (effect < WS_EFFECT_MAX) {
+        s_effect = effect;
+        if (LOG_WS2812_ENABLE) {
+            static const char *const names[] = {"rainbow", "chase", "blink"};
+
+            QLOGI("[tree] ws2812: effect -> %s", names[effect]);
+        }
+    }
+}
+
+ws_effect_e ws2812_get_effect(void)
+{
+    return s_effect;
+}
 
 /**
  * @brief 构建字节到 4 SPI 字节的编码查找表（1->0xE，0->0x8）。
@@ -306,9 +340,89 @@ static void ws_hsv(uint8_t h, uint8_t s, uint8_t v, uint8_t *r, uint8_t *g, uint
  *
  * @param argv 未使用。
  */
+/* ---------- 模式切换按键（中断） ---------- */
+static qosa_gpio_num_e s_key_gpio = QOSA_GPIO_MAX;
+static volatile uint32_t s_key_last_ms = 0;
+
+/**
+ * @brief 按键中断回调：软件消抖后循环切换效果模式。
+ *
+ * ISR 上下文只做枚举递增（轻量）；模式记忆在 s_effect，
+ * 关灯/开灯不改变模式，恢复时沿用上一次效果。
+ *
+ * @param argv 未使用。
+ */
+static void ws_key_isr(void *argv)
+{
+    uint32_t now = qosa_get_system_tick_cnt();
+
+    (void)argv;
+    /* 消抖：距上次触发 <300ms 忽略（tick 按 ms 近似，硬件消抖另开） */
+    if (now - s_key_last_ms < 300U) {
+        return;
+    }
+    s_key_last_ms = now;
+    s_effect = (ws_effect_e)(((int)s_effect + 1) % (int)WS_EFFECT_MAX);
+}
+
+/**
+ * @brief 初始化按键引脚：GPIO 输入上拉 + 下降沿中断（按下接地）。
+ *
+ * @return true 表示配置成功。
+ */
+static bool ws_key_init(void)
+{
+    qosa_pin_cfg_t pin_cfg;
+    qosa_int_cfg_t int_cfg;
+
+    if (qosa_get_pin_default_cfg((qosa_uint8_t)WS2812_KEY_PIN, &pin_cfg) != QOSA_GPIO_SUCCESS) {
+        QLOGE("[tree] ws2812: key pin %d lookup failed", WS2812_KEY_PIN);
+        return false;
+    }
+    s_key_gpio = (qosa_gpio_num_e)pin_cfg.gpio_num;
+    if (qosa_pin_set_func(WS2812_KEY_PIN, WS2812_KEY_PIN_FUNC) != QOSA_PINCTRL_SUCCESS) {
+        QLOGE("[tree] ws2812: key pin mux failed");
+        return false;
+    }
+    if (qosa_gpio_init(s_key_gpio, QOSA_GPIO_DIRECTION_INPUT, QOSA_GPIO_PULL_UP,
+                       QOSA_GPIO_LEVEL_HIGH) != QOSA_GPIO_SUCCESS) {
+        QLOGE("[tree] ws2812: key gpio init failed");
+        return false;
+    }
+    memset(&int_cfg, 0, sizeof(int_cfg));
+    int_cfg.gpio_num = s_key_gpio;
+    int_cfg.gpio_debounce = QOSA_GPIO_DEBOUNCE_EN;
+    int_cfg.gpio_pull = QOSA_GPIO_PULL_UP;
+    int_cfg.interrupt_cb = ws_key_isr;
+    int_cfg.user_ctx = QOSA_NULL;
+    if (qosa_interrupt_register(&int_cfg) != QOSA_GPIO_SUCCESS) {
+        QLOGE("[tree] ws2812: key isr register failed");
+        return false;
+    }
+    if (qosa_interrupt_enable(s_key_gpio, QOSA_GPIO_TRIGGER_FALLING_EDGE) != QOSA_GPIO_SUCCESS) {
+        QLOGE("[tree] ws2812: key isr enable failed");
+        return false;
+    }
+    QLOGI("[tree] ws2812: key ready pin=%d gpio=%d (falling edge)",
+          WS2812_KEY_PIN, (int)s_key_gpio);
+    return true;
+}
+
+/**
+ * @brief 效果任务主体：按当前模式渲染（彩虹流动/跑马灯/闪烁）。
+ *
+ * 模式由按键中断循环切换并记忆；关灯只熄灯带不改模式，
+ * 再开灯恢复上一次效果。
+ *
+ * @param argv 未使用。
+ */
 static void ws_task_entry(void *argv)
 {
-    uint16_t phase = 0; /* 8.8 定点：高 8 位为色相 */
+    uint16_t phase = 0;      /* 彩虹相位 8.8 定点 */
+    uint16_t chase_pos = 0;  /* 跑马灯已点亮到的位置 */
+    bool blink_lit = false;  /* 闪烁当前亮/灭 */
+    uint32_t blink_last = 0;
+    ws_effect_e last_effect = WS_EFFECT_MAX;
     bool was_on = false;
 
     (void)argv;
@@ -319,28 +433,72 @@ static void ws_task_entry(void *argv)
         qosa_task_delete(QOSA_NULL);
         return;
     }
+    (void)ws_key_init(); /* 按键失败不阻断灯效 */
 
     while (1) {
         if (ws2812_is_on()) {
+            ws_effect_e eff = s_effect;
             uint16_t i;
 
-            for (i = 0; i < WS2812_LED_COUNT; i++) {
-                /* 灯 i 的色相 = 相位 + 位置比例；相位递增即颜色向后平移 */
-                uint8_t h = (uint8_t)((phase >> 8) +
-                                      (uint32_t)i * WS2812_HUE_SPREAD / WS2812_LED_COUNT);
+            if (eff != last_effect) {
+                /* 切换效果：重置该效果的动画状态 */
+                chase_pos = 0;
+                blink_lit = false;
+                blink_last = 0;
+                memset(s_rgb, 0, sizeof(s_rgb));
+                last_effect = eff;
+            }
+
+            if (eff == WS_EFFECT_RAINBOW) {
+                for (i = 0; i < WS2812_LED_COUNT; i++) {
+                    uint8_t h = (uint8_t)((phase >> 8) +
+                                          (uint32_t)i * WS2812_HUE_SPREAD / WS2812_LED_COUNT);
+
+                    ws_hsv(h, 255, WS2812_BRIGHTNESS,
+                           &s_rgb[i * 3], &s_rgb[i * 3 + 1], &s_rgb[i * 3 + 2]);
+                }
+                (void)ws2812_show(s_rgb, WS2812_LED_COUNT);
+                phase = (uint16_t)(phase + WS2812_HUE_STEP_X256);
+                qosa_task_sleep_ms(WS2812_FRAME_MS);
+            } else if (eff == WS_EFFECT_CHASE) {
+                /* 从头依次点亮（彩虹配色），全亮后清空重来 */
+                uint8_t h = (uint8_t)((uint32_t)chase_pos * 256U / WS2812_LED_COUNT);
 
                 ws_hsv(h, 255, WS2812_BRIGHTNESS,
-                       &s_rgb[i * 3], &s_rgb[i * 3 + 1], &s_rgb[i * 3 + 2]);
+                       &s_rgb[chase_pos * 3], &s_rgb[chase_pos * 3 + 1], &s_rgb[chase_pos * 3 + 2]);
+                (void)ws2812_show(s_rgb, WS2812_LED_COUNT);
+                chase_pos++;
+                if (chase_pos >= WS2812_LED_COUNT) {
+                    chase_pos = 0;
+                    memset(s_rgb, 0, sizeof(s_rgb));
+                }
+                qosa_task_sleep_ms(WS2812_CHASE_STEP_MS);
+            } else { /* BLINK：全带同色亮灭交替 */
+                uint32_t now = qosa_get_system_tick_cnt();
+
+                if (now - blink_last >= WS2812_BLINK_PERIOD_MS) {
+                    blink_last = now;
+                    blink_lit = !blink_lit;
+                    if (blink_lit) {
+                        for (i = 0; i < WS2812_LED_COUNT; i++) {
+                            ws_hsv((uint8_t)(phase >> 8), 255, WS2812_BRIGHTNESS,
+                                   &s_rgb[i * 3], &s_rgb[i * 3 + 1], &s_rgb[i * 3 + 2]);
+                        }
+                        phase = (uint16_t)(phase + 32U * 256U); /* 每次亮起换色 */
+                    } else {
+                        memset(s_rgb, 0, sizeof(s_rgb));
+                    }
+                    (void)ws2812_show(s_rgb, WS2812_LED_COUNT);
+                }
+                qosa_task_sleep_ms(20);
             }
-            (void)ws2812_show(s_rgb, WS2812_LED_COUNT);
-            phase = (uint16_t)(phase + WS2812_HUE_STEP_X256);
             was_on = true;
-            qosa_task_sleep_ms(WS2812_FRAME_MS);
         } else {
             if (was_on) {
                 memset(s_rgb, 0, sizeof(s_rgb));
                 (void)ws2812_show(s_rgb, WS2812_LED_COUNT);
                 was_on = false;
+                last_effect = WS_EFFECT_MAX; /* 再开灯时重置动画状态，模式保留 */
             }
             qosa_task_sleep_ms(100);
         }
