@@ -15,6 +15,7 @@
 #include "config.h"
 #include "font.h"
 #include "event_manager.h"
+#include "ws2812.h"
 #include "tree_img.h"
 #include "snowflake_img.h"
 
@@ -1115,6 +1116,27 @@ static void snow_step(void)
 }
 
 /**
+ * @brief 绘制 Light 行状态区：on+太阳 / off（无图标），右对齐单位列。
+ *
+ * 先清状态区再画，避免 on/off 切换残影。
+ *
+ * @param vx 状态区起点列（数字容器起点）。
+ * @param ux 单位列起点（太阳图标位置）。
+ * @param y 行起点。
+ * @param on true=灯带亮。
+ */
+static void lcd_draw_light_state(uint16_t vx, uint16_t ux, uint16_t y, bool on)
+{
+    lcd_fill(vx, y, ux + FONT_MAX_WIDTH - vx, FONT_HEIGHT, 0x0000);
+    if (on) {
+        lcd_draw_string(ux - 2 - lcd_string_width("on"), y, "on", 0xFFFF, 0x0000);
+        lcd_draw_char(ux, y, 0x2600, 0xFFFF, 0x0000); /* ☀ */
+    } else {
+        lcd_draw_string(ux - lcd_string_width("off"), y, "off", 0xFFFF, 0x0000);
+    }
+}
+
+/**
  * @brief LCD 任务主体：画静态界面，阻塞收消息，数值变化才重绘容器。
  *
  * 布局（240x240）：标题 "Christmas"（32px）居右上区偏左两个字宽；
@@ -1134,6 +1156,7 @@ static void lcd_task_entry(void *argv)
     const uint16_t y3 = 184;
     char prev1[4] = "--";
     char prev2[4] = "--";
+    bool prev_light = ws2812_is_on(); /* 与首屏绘制一致，避免首轮重复画 */
 
     (void)argv;
 
@@ -1157,10 +1180,8 @@ static void lcd_task_entry(void *argv)
     lcd_draw_string(x0, y3, "Light:", 0xFFFF, 0x0000);
     lcd_draw_char(ux, y1, 0x2103, 0xFFFF, 0x0000); /* ℃ */
     lcd_draw_char(ux, y2, '%', 0xFFFF, 0x0000);
-    /* Light 纯展示：on + 太阳图标（后续接入真实灯光控制） */
-    /* 太阳与上方 ℃/% 单位列对齐（ux）；on 紧贴其左（留 2px 间隙） */
-    lcd_draw_string(ux - 2 - lcd_string_width("on"), y3, "on", 0xFFFF, 0x0000);
-    lcd_draw_char(ux, y3, 0x2600, 0xFFFF, 0x0000); /* ☀ */
+    /* Light 行显示灯带实际亮灭状态 */
+    lcd_draw_light_state(vx, ux, y3, ws2812_is_on());
     lcd_draw_value(vx, y1, "--");
     lcd_draw_value(vx, y2, "--");
     QLOGI("[tree] lcd task: static UI ready, waiting for samples");
@@ -1174,6 +1195,11 @@ static void lcd_task_entry(void *argv)
         if (got < 0) {
             QLOGE("[tree] lcd task: queue wait failed, task exits");
             break;
+        }
+        /* 每帧检查灯带开关，变化才重绘 Light 行 */
+        if (ws2812_is_on() != prev_light) {
+            prev_light = ws2812_is_on();
+            lcd_draw_light_state(vx, ux, y3, prev_light);
         }
         if (got == 0) {
             snow_step(); /* 等待超时帧：推进雪花动画 */
