@@ -41,6 +41,9 @@ typedef enum {
     WS_EFFECT_RAINBOW = 0, /* 炫彩彩虹流动 */
     WS_EFFECT_CHASE,       /* 跑马灯：从头依次点亮 */
     WS_EFFECT_BLINK,       /* 全带闪烁 */
+    WS_EFFECT_BREATHING,   /* 呼吸灯：全带亮度起伏，逐次换色 */
+    WS_EFFECT_COMET,       /* 彗星拖尾：亮头+渐暗尾沿带流动 */
+    WS_EFFECT_CANDYCANE,   /* 圣诞红绿白分段滚动 */
     WS_EFFECT_MAX
 } ws_effect_e;
 

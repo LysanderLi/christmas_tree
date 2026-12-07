@@ -122,6 +122,15 @@
 #define WS2812_KEY_PIN      50
 #define WS2812_KEY_PIN_FUNC 0
 
+/* 呼吸灯：一个亮灭周期(ms) */
+#define WS2812_BREATH_PERIOD_MS 3000U
+/* 彗星：尾长(颗) / 每步间隔(ms) */
+#define WS2812_COMET_TAIL     20U
+#define WS2812_COMET_STEP_MS  25U
+/* 圣诞红绿白：每段灯数 / 每滚动一颗的间隔(ms) */
+#define WS2812_CANDY_SEG      8U
+#define WS2812_CANDY_STEP_MS  60U
+
 /* =====================================================================
  * 应用联动（app_logic）
  * ===================================================================== */

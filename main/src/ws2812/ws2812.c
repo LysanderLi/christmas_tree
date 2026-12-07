@@ -66,13 +66,28 @@ static volatile ws_effect_e s_effect = WS_EFFECT_RAINBOW;
 #ifndef WS2812_KEY_PIN_FUNC
 #define WS2812_KEY_PIN_FUNC 0 /* GPIO37 */
 #endif
+#ifndef WS2812_BREATH_PERIOD_MS
+#define WS2812_BREATH_PERIOD_MS 3000U /* 呼吸：一个亮灭周期 */
+#endif
+#ifndef WS2812_COMET_TAIL
+#define WS2812_COMET_TAIL 20U /* 彗星尾长（颗） */
+#endif
+#ifndef WS2812_COMET_STEP_MS
+#define WS2812_COMET_STEP_MS 25U /* 彗星：每步间隔 */
+#endif
+#ifndef WS2812_CANDY_SEG
+#define WS2812_CANDY_SEG 8U /* 圣诞色：每段灯数 */
+#endif
+#ifndef WS2812_CANDY_STEP_MS
+#define WS2812_CANDY_STEP_MS 60U /* 圣诞色：每滚动一颗的间隔 */
+#endif
 
 void ws2812_set_effect(ws_effect_e effect)
 {
     if (effect < WS_EFFECT_MAX) {
         s_effect = effect;
         if (LOG_WS2812_ENABLE) {
-            static const char *const names[] = {"rainbow", "chase", "blink"};
+            static const char *const names[] = {"rainbow", "chase", "blink", "breathing", "comet", "candycane"};
 
             QLOGI("[tree] ws2812: effect -> %s", names[effect]);
         }
@@ -422,6 +437,10 @@ static void ws_task_entry(void *argv)
     uint16_t chase_pos = 0;  /* 跑马灯已点亮到的位置 */
     bool blink_lit = false;  /* 闪烁当前亮/灭 */
     uint32_t blink_last = 0;
+    uint16_t breath_phase = 0; /* 呼吸相位 0~65535 三角波 */
+    uint8_t breath_hue = 0;    /* 呼吸当前色相 */
+    uint16_t comet_pos = 0;    /* 彗星头位置 */
+    uint16_t candy_off = 0;    /* 圣诞色滚动偏移 */
     ws_effect_e last_effect = WS_EFFECT_MAX;
     bool was_on = false;
 
@@ -445,6 +464,9 @@ static void ws_task_entry(void *argv)
                 chase_pos = 0;
                 blink_lit = false;
                 blink_last = 0;
+                breath_phase = 0;
+                comet_pos = 0;
+                candy_off = 0;
                 memset(s_rgb, 0, sizeof(s_rgb));
                 last_effect = eff;
             }
@@ -473,6 +495,65 @@ static void ws_task_entry(void *argv)
                     memset(s_rgb, 0, sizeof(s_rgb));
                 }
                 qosa_task_sleep_ms(WS2812_CHASE_STEP_MS);
+            } else if (eff == WS_EFFECT_BREATHING) {
+                /* 三角波亮度：0->峰->0 一个周期；每周期结束换色 */
+                uint16_t tri = (breath_phase < 32768U) ? (breath_phase >> 7)
+                                                       : ((65535U - breath_phase) >> 7);
+                uint8_t v = (uint8_t)(((uint32_t)tri * WS2812_BRIGHTNESS) / 511U);
+
+                for (i = 0; i < WS2812_LED_COUNT; i++) {
+                    ws_hsv(breath_hue, 255, v,
+                           &s_rgb[i * 3], &s_rgb[i * 3 + 1], &s_rgb[i * 3 + 2]);
+                }
+                (void)ws2812_show(s_rgb, WS2812_LED_COUNT);
+                {
+                    uint32_t step = (uint32_t)65536U * WS2812_FRAME_MS / WS2812_BREATH_PERIOD_MS;
+
+                    if (step == 0) {
+                        step = 1;
+                    }
+                    if ((uint32_t)breath_phase + step >= 65536U) {
+                        breath_hue = (uint8_t)(breath_hue + 40U); /* 换色 */
+                    }
+                    breath_phase = (uint16_t)(breath_phase + step);
+                }
+                qosa_task_sleep_ms(WS2812_FRAME_MS);
+            } else if (eff == WS_EFFECT_COMET) {
+                /* 亮头 + 指数衰减尾（每颗减半），其余全黑 */
+                uint16_t k;
+
+                memset(s_rgb, 0, sizeof(s_rgb));
+                for (k = 0; k < WS2812_COMET_TAIL && k <= comet_pos; k++) {
+                    uint16_t idx = comet_pos - k;
+                    uint8_t v = (uint8_t)(WS2812_BRIGHTNESS >> (k / 3)); /* 每3颗减半 */
+
+                    if (v == 0) {
+                        break;
+                    }
+                    ws_hsv((uint8_t)((uint32_t)comet_pos * 256U / WS2812_LED_COUNT), 255, v,
+                           &s_rgb[idx * 3], &s_rgb[idx * 3 + 1], &s_rgb[idx * 3 + 2]);
+                }
+                (void)ws2812_show(s_rgb, WS2812_LED_COUNT);
+                comet_pos++;
+                if (comet_pos >= WS2812_LED_COUNT) {
+                    comet_pos = 0;
+                }
+                qosa_task_sleep_ms(WS2812_COMET_STEP_MS);
+            } else if (eff == WS_EFFECT_CANDYCANE) {
+                /* 红/绿/白三段循环，随偏移滚动 */
+                static const uint8_t candy[3][3] = {{255, 0, 0}, {0, 255, 0}, {255, 255, 255}};
+
+                for (i = 0; i < WS2812_LED_COUNT; i++) {
+                    uint8_t seg = (uint8_t)(((i + candy_off) / WS2812_CANDY_SEG) % 3U);
+                    uint32_t c;
+
+                    for (c = 0; c < 3; c++) {
+                        s_rgb[i * 3 + c] = (uint8_t)(((uint32_t)candy[seg][c] * WS2812_BRIGHTNESS) / 255U);
+                    }
+                }
+                (void)ws2812_show(s_rgb, WS2812_LED_COUNT);
+                candy_off++;
+                qosa_task_sleep_ms(WS2812_CANDY_STEP_MS);
             } else { /* BLINK：全带同色亮灭交替 */
                 uint32_t now = qosa_get_system_tick_cnt();
 
