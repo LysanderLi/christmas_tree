@@ -1128,15 +1128,18 @@ static void snow_step(void)
  */
 static void lcd_draw_light_state(uint16_t x0, uint16_t ux, uint16_t y, bool on)
 {
-    /* 标签常驻不擦。清除区固定从 x0+66=178 起（标签墨迹止于 174，
-     * 留 4px 安全距离；不用动态字宽计算，杜绝边界误算擦掉冒号）。
-     * on 左缘 178 恰在清除区内，off 左缘 192，均无残影。 */
-    lcd_fill(x0 + 66, y, ux + FONT_MAX_WIDTH - (x0 + 66), FONT_HEIGHT, 0x0000);
+    /* 标签常驻不擦。状态区固定 [x0+66=178, 单位列右缘)。
+     * on/off 一律从 178 起画（清除区内）：off 宽 36px，若右对齐到
+     * ux=204 会起点 168，覆盖标签冒号(169~174)——这正是之前冒号
+     * 消失和 off->on 残留 o 的根因。 */
+    uint16_t sx = x0 + 66;
+
+    lcd_fill(sx, y, ux + FONT_MAX_WIDTH - sx, FONT_HEIGHT, 0x0000);
     if (on) {
-        lcd_draw_string(ux - 2 - lcd_string_width("on"), y, "on", 0xFFFF, 0x0000);
+        lcd_draw_string(sx, y, "on", 0xFFFF, 0x0000);
         lcd_draw_char(ux, y, 0x2600, 0xFFFF, 0x0000); /* ☀ */
     } else {
-        lcd_draw_string(ux - lcd_string_width("off"), y, "off", 0xFFFF, 0x0000);
+        lcd_draw_string(sx, y, "off", 0xFFFF, 0x0000);
     }
 }
 
