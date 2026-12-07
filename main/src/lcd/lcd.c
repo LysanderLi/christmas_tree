@@ -1116,18 +1116,20 @@ static void snow_step(void)
 }
 
 /**
- * @brief 绘制 Light 行状态区：on+太阳 / off（无图标），右对齐单位列。
+ * @brief 绘制 Light 行：重画标签 + 状态（on+太阳 / off），整行覆盖无残影。
  *
- * 先清状态区再画，避免 on/off 切换残影。
+ * 标签 "Light:" 比例字宽约 64px，会越过数字容器起点 vx，
+ * 因此清除区从标签起点 x0 开始整行覆盖，避免冒号被清掉或残留旧字。
  *
- * @param vx 状态区起点列（数字容器起点）。
+ * @param x0 标签起点列。
  * @param ux 单位列起点（太阳图标位置）。
  * @param y 行起点。
  * @param on true=灯带亮。
  */
-static void lcd_draw_light_state(uint16_t vx, uint16_t ux, uint16_t y, bool on)
+static void lcd_draw_light_state(uint16_t x0, uint16_t ux, uint16_t y, bool on)
 {
-    lcd_fill(vx, y, ux + FONT_MAX_WIDTH - vx, FONT_HEIGHT, 0x0000);
+    lcd_fill(x0, y, ux + FONT_MAX_WIDTH - x0, FONT_HEIGHT, 0x0000);
+    lcd_draw_string(x0, y, "Light:", 0xFFFF, 0x0000);
     if (on) {
         lcd_draw_string(ux - 2 - lcd_string_width("on"), y, "on", 0xFFFF, 0x0000);
         lcd_draw_char(ux, y, 0x2600, 0xFFFF, 0x0000); /* ☀ */
@@ -1177,11 +1179,11 @@ static void lcd_task_entry(void *argv)
     /* 右列标签与固定单位 */
     lcd_draw_string(x0, y1, "Temp:", 0xFFFF, 0x0000);
     lcd_draw_string(x0, y2, "Hum:", 0xFFFF, 0x0000);
-    lcd_draw_string(x0, y3, "Light:", 0xFFFF, 0x0000);
+
     lcd_draw_char(ux, y1, 0x2103, 0xFFFF, 0x0000); /* ℃ */
     lcd_draw_char(ux, y2, '%', 0xFFFF, 0x0000);
     /* Light 行显示灯带实际亮灭状态 */
-    lcd_draw_light_state(vx, ux, y3, ws2812_is_on());
+    lcd_draw_light_state(x0, ux, y3, ws2812_is_on());
     lcd_draw_value(vx, y1, "--");
     lcd_draw_value(vx, y2, "--");
     QLOGI("[tree] lcd task: static UI ready, waiting for samples");
@@ -1199,7 +1201,7 @@ static void lcd_task_entry(void *argv)
         /* 每帧检查灯带开关，变化才重绘 Light 行 */
         if (ws2812_is_on() != prev_light) {
             prev_light = ws2812_is_on();
-            lcd_draw_light_state(vx, ux, y3, prev_light);
+            lcd_draw_light_state(x0, ux, y3, prev_light);
         }
         if (got == 0) {
             snow_step(); /* 等待超时帧：推进雪花动画 */
