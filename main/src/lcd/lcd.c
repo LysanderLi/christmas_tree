@@ -1118,8 +1118,8 @@ static void snow_step(void)
 /**
  * @brief 绘制 Light 行：重画标签 + 状态（on+太阳 / off），整行覆盖无残影。
  *
- * 标签 "Light:" 比例字宽约 64px，会越过数字容器起点 vx，
- * 因此清除区从标签起点 x0 开始整行覆盖，避免冒号被清掉或残留旧字。
+ * 标签常驻不擦（避免小宽度写入偶发丢字导致冒号消失），
+ * 清除区从标签实际渲染宽度+2px 之后开始，覆盖到单位列右缘。
  *
  * @param x0 标签起点列。
  * @param ux 单位列起点（太阳图标位置）。
@@ -1128,8 +1128,11 @@ static void snow_step(void)
  */
 static void lcd_draw_light_state(uint16_t x0, uint16_t ux, uint16_t y, bool on)
 {
-    lcd_fill(x0, y, ux + FONT_MAX_WIDTH - x0, FONT_HEIGHT, 0x0000);
-    lcd_draw_string(x0, y, "Light:", 0xFFFF, 0x0000);
+    /* 标签常驻不擦：只清标签右侧的状态区。
+     * "Light:" 实际渲染宽 62px（比例字宽），+2px 间隙后为清除起点。 */
+    uint16_t sx = x0 + lcd_string_width("Light:") + 2;
+
+    lcd_fill(sx, y, ux + FONT_MAX_WIDTH - sx, FONT_HEIGHT, 0x0000);
     if (on) {
         lcd_draw_string(ux - 2 - lcd_string_width("on"), y, "on", 0xFFFF, 0x0000);
         lcd_draw_char(ux, y, 0x2600, 0xFFFF, 0x0000); /* ☀ */
@@ -1182,7 +1185,8 @@ static void lcd_task_entry(void *argv)
 
     lcd_draw_char(ux, y1, 0x2103, 0xFFFF, 0x0000); /* ℃ */
     lcd_draw_char(ux, y2, '%', 0xFFFF, 0x0000);
-    /* Light 行显示灯带实际亮灭状态 */
+    /* Light 行：标签画一次常驻，状态区随灯带开关刷新 */
+    lcd_draw_string(x0, y3, "Light:", 0xFFFF, 0x0000);
     lcd_draw_light_state(x0, ux, y3, ws2812_is_on());
     lcd_draw_value(vx, y1, "--");
     lcd_draw_value(vx, y2, "--");
