@@ -62,6 +62,20 @@ void ws2812_set_effect(ws_effect_e effect);
 ws_effect_e ws2812_get_effect(void);
 
 /**
+ * @brief 设置灯带全局亮度（运行时可调，下一渲染帧生效）。
+ *
+ * @param brightness 亮度 0~255，0 视为最低可见亮度 1。
+ */
+void ws2812_set_brightness(uint8_t brightness);
+
+/**
+ * @brief 查询当前灯带全局亮度。
+ *
+ * @return 亮度 0~255。
+ */
+uint8_t ws2812_get_brightness(void);
+
+/**
  * @brief 创建灯带效果任务与模式切换按键中断（仅创建一次）。
  */
 void ws2812_app_start(void);

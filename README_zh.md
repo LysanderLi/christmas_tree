@@ -8,7 +8,7 @@
 
 该项目重点展示UniRTOS在双SPI外设协同、ADC、GPIO中断、PWM、消息队列与事件订阅/发布解耦、多任务协同方面的能力，可作为智能装饰灯、传感器联动和事件驱动应用的参考示例。
 
-![](./media/christmas_tree.jpg)
+<img src="./media/christmas_tree.png" style="zoom: 67%;" />
 
 ## 开发资源
 

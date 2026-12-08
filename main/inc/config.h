@@ -94,7 +94,7 @@
  * 任务数据日志开关（1=开 0=关；仅控制 I/W/D 级数据日志，E 级错误不受控）
  * ===================================================================== */
 #define LOG_AHT20_ENABLE 0 /* 温湿度采集数据日志 */
-#define LOG_LIGHT_ENABLE 1 /* 光敏电压数据日志 */
+#define LOG_LIGHT_ENABLE 0 /* 光敏电压数据日志 */
 #define LOG_LCD_ENABLE   0 /* LCD 初始化/写数据日志 */
 #define LOG_PIR_ENABLE   1 /* 人体感应状态日志 */
 #define LOG_WS2812_ENABLE 1 /* 灯带开关/状态日志 */
@@ -102,7 +102,7 @@
 /* =====================================================================
  * WS2812 灯带（240 灯，SPI0 4bit 编码）
  * ===================================================================== */
-#define WS2812_LED_COUNT   240U  /* 灯带灯数 */
+#define WS2812_LED_COUNT   120U  /* 灯带灯数 */
 #define WS2812_DATA_PIN    67    /* I2C_SCL 引脚，接灯带 DIN */
 #define WS2812_DATA_FUNC   1     /* 引脚 67 功能1 = SPI0_MOSI */
 #define WS2812_SPI_PORT    QOSA_SPI_PORT0
@@ -138,6 +138,12 @@
  * 应用联动（app_logic）
  * ===================================================================== */
 /* 灯带点亮条件：光敏电压 > 此阈值(mV) 或 感应到人；否则熄灭 */
-#define STRIP_LIGHT_ON_MV 1700
+#define STRIP_LIGHT_ON_MV 1500
+
+/* 亮度随光敏电压线性映射：1500mV->80，2000mV->255，两端截断 */
+#define STRIP_DIM_MV          1500
+#define STRIP_FULL_MV         2000
+#define STRIP_DIM_BRIGHTNESS  80
+#define STRIP_FULL_BRIGHTNESS 255
 
 #endif /* CONFIG_H */

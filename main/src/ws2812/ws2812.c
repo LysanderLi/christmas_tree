@@ -50,8 +50,13 @@ static uint8_t s_frame[WS_FRAME_SIZE] __attribute__((aligned(4)));
 static qosa_mutex_t s_lock = QOSA_NULL;
 static bool s_ready = false;
 static bool s_port_open = false;
+#ifndef WS2812_BRIGHTNESS
+#define WS2812_BRIGHTNESS 80U   /* 全局亮度 0~255 */
+#endif
+
 static volatile bool s_strip_on = false;
 static volatile ws_effect_e s_effect = WS_EFFECT_RAINBOW;
+static volatile uint8_t s_brightness = WS2812_BRIGHTNESS;
 
 /* ---------- 效果/按键参数（config.h 优先） ---------- */
 #ifndef WS2812_CHASE_STEP_MS
@@ -110,6 +115,16 @@ void ws2812_set_effect(ws_effect_e effect)
 ws_effect_e ws2812_get_effect(void)
 {
     return s_effect;
+}
+
+void ws2812_set_brightness(uint8_t brightness)
+{
+    s_brightness = (brightness == 0) ? 1 : brightness;
+}
+
+uint8_t ws2812_get_brightness(void)
+{
+    return s_brightness;
 }
 
 /**
@@ -353,9 +368,7 @@ bool ws2812_is_on(void)
 #ifndef WS2812_HUE_SPREAD
 #define WS2812_HUE_SPREAD 256U  /* 整条灯带覆盖的色相范围（256=整圈彩虹） */
 #endif
-#ifndef WS2812_BRIGHTNESS
-#define WS2812_BRIGHTNESS 80U   /* 全局亮度 0~255 */
-#endif
+
 
 #define WS_TASK_STACK_SIZE 4096U
 
@@ -525,7 +538,7 @@ static void ws_task_entry(void *argv)
                     uint8_t h = (uint8_t)((phase >> 8) +
                                           (uint32_t)i * WS2812_HUE_SPREAD / WS2812_LED_COUNT);
 
-                    ws_hsv(h, 255, WS2812_BRIGHTNESS,
+                    ws_hsv(h, 255, s_brightness,
                            &s_rgb[i * 3], &s_rgb[i * 3 + 1], &s_rgb[i * 3 + 2]);
                 }
                 (void)ws2812_show(s_rgb, WS2812_LED_COUNT);
@@ -535,7 +548,7 @@ static void ws_task_entry(void *argv)
                 /* 从头依次点亮（彩虹配色），全亮后清空重来 */
                 uint8_t h = (uint8_t)((uint32_t)chase_pos * 256U / WS2812_LED_COUNT);
 
-                ws_hsv(h, 255, WS2812_BRIGHTNESS,
+                ws_hsv(h, 255, s_brightness,
                        &s_rgb[chase_pos * 3], &s_rgb[chase_pos * 3 + 1], &s_rgb[chase_pos * 3 + 2]);
                 (void)ws2812_show(s_rgb, WS2812_LED_COUNT);
                 chase_pos++;
@@ -548,7 +561,7 @@ static void ws_task_entry(void *argv)
                 /* 三角波亮度：0->峰->0 一个周期；每周期结束换色 */
                 uint16_t tri = (breath_phase < 32768U) ? (breath_phase >> 7)
                                                        : ((65535U - breath_phase) >> 7);
-                uint8_t v = (uint8_t)(((uint32_t)tri * WS2812_BRIGHTNESS) / 511U);
+                uint8_t v = (uint8_t)(((uint32_t)tri * s_brightness) / 511U);
 
                 for (i = 0; i < WS2812_LED_COUNT; i++) {
                     ws_hsv(breath_hue, 255, v,
@@ -574,7 +587,7 @@ static void ws_task_entry(void *argv)
                 memset(s_rgb, 0, sizeof(s_rgb));
                 for (k = 0; k < WS2812_COMET_TAIL && k <= comet_pos; k++) {
                     uint16_t idx = comet_pos - k;
-                    uint8_t v = (uint8_t)(WS2812_BRIGHTNESS >> (k / 3)); /* 每3颗减半 */
+                    uint8_t v = (uint8_t)(s_brightness >> (k / 3)); /* 每3颗减半 */
 
                     if (v == 0) {
                         break;
@@ -597,7 +610,7 @@ static void ws_task_entry(void *argv)
                     uint32_t c;
 
                     for (c = 0; c < 3; c++) {
-                        s_rgb[i * 3 + c] = (uint8_t)(((uint32_t)candy[seg][c] * WS2812_BRIGHTNESS) / 255U);
+                        s_rgb[i * 3 + c] = (uint8_t)(((uint32_t)candy[seg][c] * s_brightness) / 255U);
                     }
                 }
                 (void)ws2812_show(s_rgb, WS2812_LED_COUNT);
@@ -611,7 +624,7 @@ static void ws_task_entry(void *argv)
                     blink_lit = !blink_lit;
                     if (blink_lit) {
                         for (i = 0; i < WS2812_LED_COUNT; i++) {
-                            ws_hsv((uint8_t)(phase >> 8), 255, WS2812_BRIGHTNESS,
+                            ws_hsv((uint8_t)(phase >> 8), 255, s_brightness,
                                    &s_rgb[i * 3], &s_rgb[i * 3 + 1], &s_rgb[i * 3 + 2]);
                         }
                         phase = (uint16_t)(phase + 32U * 256U); /* 每次亮起换色 */

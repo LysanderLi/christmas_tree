@@ -8,7 +8,7 @@ The project combines sensor sampling, an event-driven architecture, and LED rend
 
 This example demonstrates UniRTOS dual-SPI cooperation, ADC, GPIO interrupts, PWM, message queues, subscribe/publish event decoupling, and multitasking, and serves as a reference for smart decorative lighting, sensor linkage, and event-driven applications.
 
-![](./media/christmas_tree.jpg)
+<img src="./media/christmas_tree.png" style="zoom: 67%;" />
 
 ## Development Resources
 

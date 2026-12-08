@@ -19,6 +19,18 @@
 #ifndef STRIP_LIGHT_ON_MV
 #define STRIP_LIGHT_ON_MV 1700 /* 光敏电压阈值：高于此值视为亮环境 */
 #endif
+#ifndef STRIP_DIM_MV
+#define STRIP_DIM_MV 1500 /* 亮度映射下限电压 */
+#endif
+#ifndef STRIP_FULL_MV
+#define STRIP_FULL_MV 2000 /* 亮度映射上限电压 */
+#endif
+#ifndef STRIP_DIM_BRIGHTNESS
+#define STRIP_DIM_BRIGHTNESS 80 /* 下限电压对应亮度 */
+#endif
+#ifndef STRIP_FULL_BRIGHTNESS
+#define STRIP_FULL_BRIGHTNESS 255 /* 上限电压对应亮度（WS2812 上限 255） */
+#endif
 
 static bool s_bright = false;   /* 最近一次光敏判定：亮 */
 static bool s_person = false;   /* 最近一次人体状态 */
@@ -50,8 +62,27 @@ static void on_light(event_id_e id, const void *data)
 
     (void)id;
     if (evt != QOSA_NULL) {
+        int mv = evt->volt_mv;
+        uint8_t brightness;
+
         s_have_light = true;
-        s_bright = (evt->volt_mv > STRIP_LIGHT_ON_MV);
+        s_bright = (mv > STRIP_LIGHT_ON_MV);
+        /* 电压 [DIM_MV, FULL_MV] 线性映射亮度 [DIM, FULL]，两端截断 */
+        if (mv <= STRIP_DIM_MV) {
+            brightness = STRIP_DIM_BRIGHTNESS;
+        } else if (mv >= STRIP_FULL_MV) {
+            brightness = STRIP_FULL_BRIGHTNESS;
+        } else {
+            brightness = (uint8_t)(STRIP_DIM_BRIGHTNESS +
+                (mv - STRIP_DIM_MV) * (STRIP_FULL_BRIGHTNESS - STRIP_DIM_BRIGHTNESS) /
+                (STRIP_FULL_MV - STRIP_DIM_MV));
+        }
+        if (brightness != ws2812_get_brightness()) {
+            ws2812_set_brightness(brightness);
+            if (LOG_WS2812_ENABLE) {
+                QLOGI("[tree] logic: brightness %u (mv=%d)", (unsigned int)brightness, mv);
+            }
+        }
         app_logic_refresh();
     }
 }
