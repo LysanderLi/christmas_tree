@@ -22,7 +22,7 @@ This example demonstrates UniRTOS dual-SPI cooperation, ADC, GPIO interrupts, PW
 | AHT20 module | 1 | I2C temperature/humidity sensor; this example uses software bit-bang I2C. | Self-provided |
 | Photoresistor module | 1 | Analog voltage output to ADC0; voltage rises in bright environments. | Self-provided |
 | HC-SR501 module | 1 | PIR motion sensor; OUT high indicates a person detected. | Self-provided |
-| Momentary button | 1 | Active-low effect button, connected between PIN 50 and GND. | Self-provided |
+
 | Jumper wires and power supply | As needed | Connect the peripherals and provide a supply suitable for the strip load. | Self-provided |
 
 ## Quick Start
@@ -97,19 +97,18 @@ christmas_tree/
 
 #### Modifying Configuration Parameters
 
-All hardware and application parameters are centralized in [main/inc/config.h](main/inc/config.h).
+All hardware and application parameters are centralized in [main/inc/config.h](main/inc/config.h). The table below lists the commonly used parameters:
 
 | Category | Configuration | Description |
 | :------- | :------------ | :---------- |
-| Wiring | `LCD_*_PIN`, `AHT20_BB_*`, `PIR_OUT_PIN`, `WS2812_DATA_PIN`, `WS2812_KEY_PIN` and matching `*_FUNC` | Match the actual peripheral connections and pin functions. |
+
 | Panel geometry | `LCD_WIDTH/HEIGHT`, `LCD_MADCTL`, `LCD_X/Y_OFFSET` | Adjust when changing panels or fixing image shift/mirroring. |
 | Strip size | `WS2812_LED_COUNT` | Number of LEDs, default 240. |
 | Effect speed | `WS2812_FRAME_MS`, `WS2812_HUE_STEP_X256`, `WS2812_CHASE_STEP_MS`, `WS2812_BLINK_PERIOD_MS`, `WS2812_BREATH_PERIOD_MS`, `WS2812_COMET_*`, `WS2812_CANDY_*` | Frame rate and motion speed of each effect. |
 | Brightness | `WS2812_BRIGHTNESS`, the `lcd_set_backlight()` call value | Strip and LCD backlight brightness. |
 | Linkage threshold | `STRIP_LIGHT_ON_MV` | Strip lights when the photoresistor voltage exceeds this value (mV) or motion is detected; default 1700. |
 | Power-on cycling | `WS2812_CYCLE_ON_POWER` | 1 = advance to the next effect on off-to-on; 0 = keep the last effect. |
-| Sampling periods | `LIGHT_PERIOD_MS`, `PIR_PERIOD_MS` | Photoresistor and PIR sampling periods. |
-| Log switches | `LOG_AHT20/LIGHT/LCD/PIR/WS2812_ENABLE` | Per-module periodic data logs; error logs always print. |
+
 
 #### Building the Project
 
@@ -145,12 +144,12 @@ Flash the generated firmware to the development board with the QFlash tool.
 The following log fragments are examples; actual values depend on the hardware and configuration:
 
 ```Plain
-[tree] I event_manager_init: event: manager ready
-[tree] I lcd_init: lcd: ready 240x240 offset=(0,0)
-[tree] I ws2812_init: ws2812: ready pin=67 func=1 leds=240 ...
-[tree] I pir_task_entry: pir: person detected
-[tree] I app_logic_refresh: logic: strip on (bright=0 person=1)
-[tree] I ws2812_set_on: ws2812: power-on cycle -> comet
+[tree] event_manager_init: event: manager ready
+[tree] lcd_init: lcd: ready 240x240 offset=(0,0)
+[tree] ws2812_init: ws2812: ready pin=67 func=1 leds=240 ...
+[tree] pir_task_entry: pir: person detected
+[tree] app_logic_refresh: logic: strip on (bright=0 person=1)
+[tree] ws2812_set_on: ws2812: power-on cycle -> comet
 ```
 
 If the screen stays blank, check the supply, common ground, and whether the PIN 66 reset mux is being restored (a `RST pin ... restore` warning indicates automatic recovery). If the strip stays dark, check the separate supply, common ground, DIN direction, and PIN 67 connection. If temperature/humidity shows `--`, check the AHT20 wiring and software I2C pin configuration.
@@ -162,6 +161,3 @@ If the screen stays blank, check the supply, common ground, and whether the PIN 
 - [Report an Issue](https://github.com/UniRTOS/unirtos-maker-examples/issues): Report code or documentation problems with reproduction steps.
 - [Contribute a Fix or Example](https://github.com/UniRTOS/unirtos-maker-examples/pulls): Submit a pull request with a summary and verification results.
 
-## License
-
-The WS2812 driver references the SPI encoding implementation of the fluid_matrix_lamp example in [unirtos-maker-examples](https://github.com/UniRTOS/unirtos-maker-examples); the event manager references the EventMesh design of [QuecPython solution-wearable](https://github.com/QuecPython/solution-wearable).

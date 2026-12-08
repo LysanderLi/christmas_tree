@@ -22,7 +22,6 @@
 | AHT20模块 | 1 | I2C温湿度传感器，本示例使用软件GPIO模拟I2C。 | 自行准备 |
 | 光敏模块 | 1 | 模拟电压输出，接ADC0；亮环境电压升高。 | 自行准备 |
 | HC-SR501模块 | 1 | 人体红外感应，OUT高电平表示感应到人。 | 自行准备 |
-| 机械按键 | 1 | 低电平有效的效果切换按键，连接PIN 50和GND。 | 自行准备 |
 | 杜邦线及电源 | 按需 | 用于外设连接，并提供满足灯带负载要求的电源。 | 自行准备 |
 
 ## 快速上手
@@ -97,19 +96,16 @@ christmas_tree/
 
 #### 修改配置参数
 
-全部硬件与应用参数集中在[main/inc/config.h](main/inc/config.h)。
+全部硬件与应用参数集中在[main/inc/config.h](main/inc/config.h)。下表为常用配置参数：
 
 | 配置类别 | 配置项 | 说明 |
 | :------- | :----- | :--- |
-| 硬件接线 | `LCD_*_PIN`、`AHT20_BB_*`、`PIR_OUT_PIN`、`WS2812_DATA_PIN`、`WS2812_KEY_PIN`及对应`*_FUNC` | 对应各外设实际接线与复用功能。 |
 | 屏幕几何 | `LCD_WIDTH/HEIGHT`、`LCD_MADCTL`、`LCD_X/Y_OFFSET` | 换屏或画面偏移/镜像时调整。 |
 | 灯带规模 | `WS2812_LED_COUNT` | 灯珠数量，默认240。 |
 | 灯效速度 | `WS2812_FRAME_MS`、`WS2812_HUE_STEP_X256`、`WS2812_CHASE_STEP_MS`、`WS2812_BLINK_PERIOD_MS`、`WS2812_BREATH_PERIOD_MS`、`WS2812_COMET_*`、`WS2812_CANDY_*` | 各效果的帧率与运动速度。 |
 | 亮度 | `WS2812_BRIGHTNESS`、`lcd_set_backlight()`调用值 | 灯带与屏幕背光亮度。 |
 | 联动阈值 | `STRIP_LIGHT_ON_MV` | 光敏电压高于此值(mV)或感应到人时点亮灯带，默认1700。 |
 | 上电换效 | `WS2812_CYCLE_ON_POWER` | 1=灯带灭转亮时自动切换下一效果；0=保持上次效果。 |
-| 采集周期 | `LIGHT_PERIOD_MS`、`PIR_PERIOD_MS` | 光敏与人体感应采集周期。 |
-| 日志开关 | `LOG_AHT20/LIGHT/LCD/PIR/WS2812_ENABLE` | 分模块控制周期性数据日志；错误日志始终输出。 |
 
 #### 构建项目
 
@@ -145,12 +141,12 @@ SUCCESS: Unirtos project built successfully!
 以下为日志片段示例，实际数值随硬件和配置变化：
 
 ```Plain
-[tree] I event_manager_init: event: manager ready
-[tree] I lcd_init: lcd: ready 240x240 offset=(0,0)
-[tree] I ws2812_init: ws2812: ready pin=67 func=1 leds=240 ...
-[tree] I pir_task_entry: pir: person detected
-[tree] I app_logic_refresh: logic: strip on (bright=0 person=1)
-[tree] I ws2812_set_on: ws2812: power-on cycle -> comet
+[tree] event_manager_init: event: manager ready
+[tree] lcd_init: lcd: ready 240x240 offset=(0,0)
+[tree] ws2812_init: ws2812: ready pin=67 func=1 leds=240 ...
+[tree] pir_task_entry: pir: person detected
+[tree] app_logic_refresh: logic: strip on (bright=0 person=1)
+[tree] ws2812_set_on: ws2812: power-on cycle -> comet
 ```
 
 屏幕不显示时，优先检查供电、共地、PIN 66复位脚复用是否被恢复（日志有`RST pin ... restore`告警属自动修复）。灯带不亮时，检查独立供电、共地、DIN方向和PIN 67接线。温湿度显示`--`时，检查AHT20接线与软件I2C引脚配置。
@@ -161,7 +157,3 @@ SUCCESS: Unirtos project built successfully!
 - [移远英文论坛](https://forums.quectel.com/)：使用英文交流移远模组相关问题。
 - [问题反馈](https://github.com/UniRTOS/unirtos-maker-examples/issues)：反馈代码或文档问题，并提供复现步骤。
 - [贡献修复或新示例](https://github.com/UniRTOS/unirtos-maker-examples/pulls)：提交 Pull Request，附上改动说明和验证结果。
-
-## 许可证
-
-WS2812驱动参考了[unirtos-maker-examples](https://github.com/UniRTOS/unirtos-maker-examples)中fluid_matrix_lamp示例的SPI编码实现；事件管理器参考了[QuecPython solution-wearable](https://github.com/QuecPython/solution-wearable)的EventMesh设计。
