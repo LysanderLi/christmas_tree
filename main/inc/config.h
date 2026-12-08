@@ -122,6 +122,9 @@
 #define WS2812_KEY_PIN      50
 #define WS2812_KEY_PIN_FUNC 0
 
+/* 灯带灭->亮时自动切换下一效果：1=开 0=关（保持上次效果） */
+#define WS2812_CYCLE_ON_POWER 1
+
 /* 呼吸灯：一个亮灭周期(ms) */
 #define WS2812_BREATH_PERIOD_MS 3000U
 /* 彗星：尾长(颗) / 每步间隔(ms) */

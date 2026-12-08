@@ -66,6 +66,9 @@ static volatile ws_effect_e s_effect = WS_EFFECT_RAINBOW;
 #ifndef WS2812_KEY_PIN_FUNC
 #define WS2812_KEY_PIN_FUNC 0 /* GPIO37 */
 #endif
+#ifndef WS2812_CYCLE_ON_POWER
+#define WS2812_CYCLE_ON_POWER 1 /* 灭->亮时自动切换下一效果 */
+#endif
 #ifndef WS2812_BREATH_PERIOD_MS
 #define WS2812_BREATH_PERIOD_MS 3000U /* 呼吸：一个亮灭周期 */
 #endif
@@ -280,6 +283,18 @@ bool ws2812_show(const uint8_t *rgb, uint16_t count)
 
 void ws2812_set_on(bool on)
 {
+#if WS2812_CYCLE_ON_POWER
+    /* 灭->亮沿：自动切到下一效果（按键仍可随时手动切换） */
+    if (on && !s_strip_on) {
+        s_effect = (ws_effect_e)(((int)s_effect + 1) % (int)WS_EFFECT_MAX);
+        if (LOG_WS2812_ENABLE) {
+            static const char *const names[] = {"rainbow", "chase", "blink",
+                                                "breathing", "comet", "candycane"};
+
+            QLOGI("[tree] ws2812: power-on cycle -> %s", names[s_effect]);
+        }
+    }
+#endif
     s_strip_on = on;
     if (LOG_WS2812_ENABLE) {
         QLOGI("[tree] ws2812: %s", on ? "on" : "off");
