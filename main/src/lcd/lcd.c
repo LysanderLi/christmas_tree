@@ -68,6 +68,13 @@ static void lcd_ensure_rst_pinmux(void)
     }
 }
 
+/**
+ * @brief 通过 SPI 发送一段字节，发送前校验并恢复 RST 引脚 GPIO 复用。
+ *
+ * @param data 待发送数据首地址。
+ * @param len 字节数。
+ * @return true 表示发送成功，false 表示 SPI 写入失败（已打印错误日志）。
+ */
 static bool lcd_spi_send(const uint8_t *data, uint32_t len)
 {
     lcd_ensure_rst_pinmux();
@@ -922,6 +929,11 @@ static snow_flake_t s_snow[SNOW_MAX_FLAKES];
 static uint32_t s_snow_rng = 0x5EED2026U;
 
 /* xorshift32：轻量伪随机，避免依赖 libc rand */
+/**
+ * @brief xorshift32 伪随机数（雪花动画用，不依赖 libc rand）。
+ *
+ * @return 32 位伪随机数。
+ */
 static uint32_t snow_rand(void)
 {
     uint32_t x = s_snow_rng;
@@ -948,6 +960,12 @@ static big_flake_t s_big_flakes[BIG_FLAKE_MAX];
  * 屏幕上不存在"擦了还没画"的中间态，从机制上消除闪烁。 */
 static uint8_t s_scene[TREE_IMG_HEIGHT * TREE_IMG_ROW_BYTES];
 
+/**
+ * @brief 在合成场景缓冲中置白一个像素（越界忽略）。
+ *
+ * @param tx 树区内列坐标。
+ * @param ty 树区内行坐标。
+ */
 static void scene_set(uint16_t tx, uint16_t ty)
 {
     if (tx < TREE_IMG_WIDTH && ty < TREE_IMG_HEIGHT) {
@@ -960,6 +978,12 @@ static void scene_set(uint16_t tx, uint16_t ty)
 
 
 /* 顶部生成带内是否有小雪点占位（x 距离小于 1+间隙 且 y 仍在顶部带内） */
+/**
+ * @brief 判断顶部生成带内指定 x 处是否已有小雪点占位（防重叠）。
+ *
+ * @param x 候选生成列。
+ * @return true 表示被占用，应换位置重试。
+ */
 static bool snow_top_blocked(uint16_t x)
 {
     uint16_t i;
@@ -978,6 +1002,12 @@ static bool snow_top_blocked(uint16_t x)
 }
 
 /* 顶部生成带内是否有大雪花占位（9x9 包围盒 + 间隙相交） */
+/**
+ * @brief 判断顶部生成带内候选大雪花位置是否与已有雪重叠（包围盒+间隙）。
+ *
+ * @param x 候选大雪花左上角列。
+ * @return true 表示重叠，应换位置重试。
+ */
 static bool big_top_blocked(uint16_t x)
 {
     uint16_t i;
@@ -1227,6 +1257,11 @@ static void lcd_task_entry(void *argv)
     }
 }
 
+/**
+ * @brief 创建 LCD 显示任务：建采样队列、订阅温湿度事件、启动任务（仅一次）。
+ *
+ * 队列创建失败会打印错误日志并放弃启动。
+ */
 void lcd_app_start(void)
 {
     int ret;

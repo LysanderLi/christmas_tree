@@ -15,6 +15,11 @@
 
 static event_cb_t s_subscribers[EVT_MAX][EVENT_MAX_SUBSCRIBERS];
 
+/**
+ * @brief 初始化事件管理器：清空订阅表。可重复调用。
+ *
+ * @return true 表示就绪。
+ */
 bool event_manager_init(void)
 {
     uint32_t i;
@@ -29,6 +34,13 @@ bool event_manager_init(void)
     return true;
 }
 
+/**
+ * @brief 订阅事件（每事件最多 EVENT_MAX_SUBSCRIBERS 个订阅者，重复订阅忽略）。
+ *
+ * @param id 事件 ID。
+ * @param cb 回调，不可为空。
+ * @return true 表示订阅成功（或已订阅），false 表示参数非法或订阅表满。
+ */
 bool event_subscribe(event_id_e id, event_cb_t cb)
 {
     uint32_t j;
@@ -51,6 +63,14 @@ bool event_subscribe(event_id_e id, event_cb_t cb)
     return false;
 }
 
+/**
+ * @brief 同步发布事件：在发布者任务上下文依次调用所有订阅回调。
+ *
+ * 无订阅者时静默返回。
+ *
+ * @param id 事件 ID。
+ * @param data 事件负载，可为空。
+ */
 void event_publish(event_id_e id, const void *data)
 {
     uint32_t j;

@@ -66,6 +66,9 @@ static qosa_gpio_num_e s_sda_gpio = QOSA_GPIO_MAX;
  *   释放高  = 切输入 + 上拉（由上拉电阻拉高，可被从机拉低）
  * ============================================================ */
 
+/**
+ * @brief 软件 I2C 半周期延时（空循环，循环数由 AHT20_BB_HALF_DELAY_LOOPS 配置）。
+ */
 static void bb_delay(void)
 {
     volatile uint32_t i;
@@ -75,18 +78,29 @@ static void bb_delay(void)
     }
 }
 
+/**
+ * @brief SDA 拉低：切输出方向并驱动低电平。
+ */
 static void bb_sda_low(void)
 {
     (void)qosa_gpio_set_direction(s_sda_gpio, QOSA_GPIO_DIRECTION_OUTPUT);
     (void)qosa_gpio_set_level(s_sda_gpio, QOSA_GPIO_LEVEL_LOW);
 }
 
+/**
+ * @brief SDA 释放：切输入+上拉（开漏模拟，由上拉拉高，可被从机拉低）。
+ */
 static void bb_sda_release(void)
 {
     (void)qosa_gpio_set_direction(s_sda_gpio, QOSA_GPIO_DIRECTION_INPUT);
     (void)qosa_gpio_set_pull(s_sda_gpio, QOSA_GPIO_PULL_UP);
 }
 
+/**
+ * @brief 读取 SDA 当前电平。
+ *
+ * @return 1 表示高电平，0 表示低电平。
+ */
 static uint8_t bb_sda_read(void)
 {
     qosa_gpio_level_e level = QOSA_GPIO_LEVEL_LOW;
@@ -95,6 +109,11 @@ static uint8_t bb_sda_read(void)
     return (level == QOSA_GPIO_LEVEL_HIGH) ? 1U : 0U;
 }
 
+/**
+ * @brief 读取 SCL 当前电平。
+ *
+ * @return 1 表示高电平，0 表示低电平。
+ */
 static uint8_t bb_scl_read(void)
 {
     qosa_gpio_level_e level = QOSA_GPIO_LEVEL_LOW;
@@ -103,13 +122,20 @@ static uint8_t bb_scl_read(void)
     return (level == QOSA_GPIO_LEVEL_HIGH) ? 1U : 0U;
 }
 
+/**
+ * @brief SCL 拉低：切输出方向并驱动低电平。
+ */
 static void bb_scl_low(void)
 {
     (void)qosa_gpio_set_direction(s_scl_gpio, QOSA_GPIO_DIRECTION_OUTPUT);
     (void)qosa_gpio_set_level(s_scl_gpio, QOSA_GPIO_LEVEL_LOW);
 }
 
-/* SCL 释放后带超时地等它变高（从机时钟拉伸），超时直接返回避免死等 */
+/**
+ * @brief SCL 释放：切输入+上拉，带超时等待其变高（从机时钟拉伸）。
+ *
+ * 超时（AHT20_BB_SCL_TIMEOUT_LOOPS 次轮询）直接返回，避免死等。
+ */
 static void bb_scl_release(void)
 {
     qosa_gpio_level_e level = QOSA_GPIO_LEVEL_LOW;
@@ -132,7 +158,9 @@ static void bb_scl_release(void)
  * 步骤 3：字节/帧时序原语
  * ============================================================ */
 
-/* START：SCL 高电平期间 SDA 由高变低 */
+/**
+ * @brief 发送 I2C START 时序：SCL 高电平期间 SDA 由高变低。
+ */
 static void bb_start(void)
 {
     bb_sda_release();
@@ -146,7 +174,9 @@ static void bb_start(void)
     bb_delay();
 }
 
-/* STOP：SCL 高电平期间 SDA 由低变高 */
+/**
+ * @brief 发送 I2C STOP 时序：SCL 高电平期间 SDA 由低变高。
+ */
 static void bb_stop(void)
 {
     bb_sda_low();
@@ -159,7 +189,12 @@ static void bb_stop(void)
     bb_delay();
 }
 
-/* 写 1 字节，MSB 先出；返回 0 表示收到 ACK，非 0 表示 NACK */
+/**
+ * @brief 写 1 字节（MSB 先出）并在第 9 个时钟读取从机应答。
+ *
+ * @param value 待写字节。
+ * @return 0 表示收到 ACK，非 0 表示 NACK。
+ */
 static uint8_t bb_write_byte(uint8_t value)
 {
     uint8_t i;
@@ -195,7 +230,12 @@ static uint8_t bb_write_byte(uint8_t value)
     return ack;
 }
 
-/* 读 1 字节，MSB 先收；nack=true 时第 9 个时钟不发 ACK（末字节） */
+/**
+ * @brief 读 1 字节（MSB 先收），第 9 个时钟发送 ACK 或 NACK。
+ *
+ * @param nack true 表示回 NACK（帧末字节），false 表示回 ACK 继续读。
+ * @return 读到的字节。
+ */
 static uint8_t bb_read_byte(bool nack)
 {
     uint8_t i;
@@ -233,6 +273,13 @@ static uint8_t bb_read_byte(bool nack)
 /* ============================================================
  * 步骤 1：引脚复用 + GPIO 初始化
  * ============================================================ */
+/**
+ * @brief 配置软件 I2C 总线：查引脚默认配置、复用为 GPIO、输入上拉初始化。
+ *
+ * 幂等；成功后总线释放为空闲态。
+ *
+ * @return true 表示总线就绪，false 表示任一步失败（已打印错误日志）。
+ */
 static bool aht20_configure_bus(void)
 {
     qosa_pinctrl_error_e pin_err;
@@ -302,6 +349,15 @@ static bool aht20_configure_bus(void)
 /* ============================================================
  * 步骤 4：写命令（命令字节 + 可选参数）
  * ============================================================ */
+/**
+ * @brief 向 AHT20 写命令：START + 写地址 + 命令字节 + 参数 + STOP。
+ *
+ * @param cmd 命令字节（如 0xAC 触发测量）。
+ * @param params 参数字节数组，无参数时可为空。
+ * @param param_len 参数字节数。
+ * @param name 命令名称，仅用于 NACK 日志。
+ * @return true 表示全部字节收到 ACK，false 表示任一字节 NACK。
+ */
 static bool aht20_write_command(uint8_t cmd, const uint8_t *params, uint32_t param_len, const char *name)
 {
     uint32_t i;
@@ -335,6 +391,15 @@ static bool aht20_write_command(uint8_t cmd, const uint8_t *params, uint32_t par
  * 步骤 5：读数据帧
  *   前 len-1 个字节回 ACK，最后一个回 NACK 再 STOP
  * ============================================================ */
+/**
+ * @brief 从 AHT20 读数据帧：START + 读地址 + len 字节 + STOP。
+ *
+ * 前 len-1 字节回 ACK，末字节回 NACK。
+ *
+ * @param buf 接收缓冲，长度至少 len。
+ * @param len 读取字节数，非零。
+ * @return true 表示读取流程完成，false 表示参数非法或读地址 NACK。
+ */
 static bool aht20_read_frame(uint8_t *buf, uint32_t len)
 {
     uint32_t i;
@@ -361,6 +426,13 @@ static bool aht20_read_frame(uint8_t *buf, uint32_t len)
 /* ============================================================
  * 步骤 6：上电初始化 —— 软复位 + 校准
  * ============================================================ */
+/**
+ * @brief 确保传感器就绪：上电等待 -> 软复位 0xBA -> 读状态 -> 未校准则发校准命令。
+ *
+ * 幂等；已就绪时直接返回。
+ *
+ * @return true 表示传感器已复位并校准，false 表示任一步失败。
+ */
 static bool aht20_ensure_ready(void)
 {
     static const uint8_t calib_params[2] = {AHT20_CALIB_PARAM0, AHT20_CALIB_PARAM1};
@@ -400,6 +472,14 @@ static bool aht20_ensure_ready(void)
 /* ============================================================
  * 步骤 7 + 8：触发测量、读帧、换算
  * ============================================================ */
+/**
+ * @brief 触发一次测量并换算：0xAC 命令 -> 延时 -> 轮询 busy -> 读 6 字节 -> 换算。
+ *
+ * 湿度 raw/2^20*100，温度 raw/2^20*200-50，放大 10 倍输出 0.1 单位。
+ *
+ * @param out 输出采样（0.1℃/0.1%RH 及原始帧）。
+ * @return true 表示测量成功且数值在有效范围，false 表示失败或超范围。
+ */
 static bool aht20_measure(aht20_sample_t *out)
 {
     static const uint8_t measure_params[2] = {AHT20_MEASURE_PARAM0, AHT20_MEASURE_PARAM1};
@@ -461,11 +541,22 @@ static bool aht20_measure(aht20_sample_t *out)
 /* ============================================================
  * 对外接口
  * ============================================================ */
+/**
+ * @brief 初始化软件 I2C 总线并完成传感器软复位+校准。
+ *
+ * @return true 表示传感器就绪，false 表示初始化失败。
+ */
 bool aht20_init(void)
 {
     return aht20_ensure_ready();
 }
 
+/**
+ * @brief 完成一次完整测量（未初始化时自动初始化，失败后下次自动重新复位）。
+ *
+ * @param out 输出采样值，不可为空。
+ * @return true 表示测量成功，false 表示失败。
+ */
 bool aht20_read(aht20_sample_t *out)
 {
     if (out == NULL) {
@@ -526,6 +617,11 @@ static void aht20_task_entry(void *argv)
     }
 }
 
+/**
+ * @brief 创建周期采集任务（每 3 秒读取并发布温湿度事件，仅创建一次）。
+ *
+ * 任务创建失败会打印错误日志并保持可重试状态。
+ */
 void aht20_app_start(void)
 {
     int ret;

@@ -85,6 +85,11 @@ static volatile ws_effect_e s_effect = WS_EFFECT_RAINBOW;
 #define WS2812_CANDY_STEP_MS 60U /* 圣诞色：每滚动一颗的间隔 */
 #endif
 
+/**
+ * @brief 设置灯光效果模式（运行时可切换，开关灯不改模式）。
+ *
+ * @param effect 效果模式，非法值忽略。
+ */
 void ws2812_set_effect(ws_effect_e effect)
 {
     if (effect < WS_EFFECT_MAX) {
@@ -97,6 +102,11 @@ void ws2812_set_effect(ws_effect_e effect)
     }
 }
 
+/**
+ * @brief 查询当前灯光效果模式。
+ *
+ * @return 当前模式。
+ */
 ws_effect_e ws2812_get_effect(void)
 {
     return s_effect;
@@ -224,6 +234,13 @@ static bool ws_spi_send(const char *phase)
     return true;
 }
 
+/**
+ * @brief 初始化灯带驱动：互斥锁、编码表、引脚复用+驱动能力、SPI 端口、复位帧。
+ *
+ * 幂等。
+ *
+ * @return true 表示就绪，false 表示任一步失败（已打印错误日志）。
+ */
 bool ws2812_init(void)
 {
     if (s_ready) {
@@ -250,6 +267,13 @@ bool ws2812_init(void)
     return true;
 }
 
+/**
+ * @brief 发送一帧 RGB 数据（内部转 GRB 并 4bit 编码，互斥保护）。
+ *
+ * @param rgb RGB888 数组，每灯 3 字节。
+ * @param count 灯数，超过 WS2812_LED_COUNT 截断，不足补黑。
+ * @return true 表示发送成功，false 表示未初始化/参数非法/SPI 失败。
+ */
 bool ws2812_show(const uint8_t *rgb, uint16_t count)
 {
     uint32_t pos;
@@ -281,6 +305,11 @@ bool ws2812_show(const uint8_t *rgb, uint16_t count)
     return ok;
 }
 
+/**
+ * @brief 灯带开关（线程安全）。灭转亮沿按 WS2812_CYCLE_ON_POWER 自动切换下一效果。
+ *
+ * @param on true 开，false 关。
+ */
 void ws2812_set_on(bool on)
 {
 #if WS2812_CYCLE_ON_POWER
@@ -301,6 +330,11 @@ void ws2812_set_on(bool on)
     }
 }
 
+/**
+ * @brief 查询灯带当前开关状态。
+ *
+ * @return true 表示开。
+ */
 bool ws2812_is_on(void)
 {
     return s_strip_on;
@@ -601,6 +635,11 @@ static void ws_task_entry(void *argv)
     }
 }
 
+/**
+ * @brief 创建灯带效果任务与按键中断（仅创建一次）。
+ *
+ * 任务创建失败会打印错误日志并保持可重试状态。
+ */
 void ws2812_app_start(void)
 {
     int ret;

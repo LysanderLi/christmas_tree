@@ -29,6 +29,13 @@ static qosa_task_t s_pir_task = QOSA_NULL;
 static qosa_gpio_num_e s_pir_gpio = QOSA_GPIO_MAX;
 static bool s_pin_ready = false;
 
+/**
+ * @brief 初始化 PIR 引脚：查默认配置、复用为 GPIO、输入无上下拉。
+ *
+ * 幂等；HC-SR501 OUT 为推挽输出，无需拉阻。
+ *
+ * @return true 表示引脚就绪，false 表示任一步失败（已打印错误日志）。
+ */
 bool pir_sensor_init(void)
 {
     qosa_pin_cfg_t pin_cfg;
@@ -95,6 +102,11 @@ static void pir_task_entry(void *argv)
     }
 }
 
+/**
+ * @brief 创建人体感应采集任务（周期 PIR_PERIOD_MS，仅创建一次）。
+ *
+ * 任务创建失败会打印错误日志并保持可重试状态。
+ */
 void pir_sensor_app_start(void)
 {
     int ret;

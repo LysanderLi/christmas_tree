@@ -73,6 +73,11 @@ static void on_pir(event_id_e id, const void *data)
     }
 }
 
+/**
+ * @brief 初始化联动逻辑：订阅光敏/人体事件（回调驱动灯带开关）。
+ *
+ * 由 boot 任务在传感器任务启动前调用。
+ */
 void app_logic_init(void)
 {
     (void)event_subscribe(EVT_LIGHT_LEVEL, on_light);
