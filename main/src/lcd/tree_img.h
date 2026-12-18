@@ -3,8 +3,8 @@
 
 #include <stdint.h>
 
-/* 80x120 圣诞树：顶星 + 四层带装饰点树冠 + 树干/底座 + 周围雪花点。
- * 行优先，每行 10 字节，MSB 为最左像素。 */
+/* 80x120 Christmas tree: top star + 4 canopy tiers with ornament dots + trunk/base + surrounding snow dots.
+ * Row-major, 10 bytes/row, MSB is the leftmost pixel. */
 #define TREE_IMG_WIDTH     80
 #define TREE_IMG_HEIGHT    120
 #define TREE_IMG_ROW_BYTES ((TREE_IMG_WIDTH + 7) / 8)

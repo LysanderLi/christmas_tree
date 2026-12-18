@@ -1,6 +1,8 @@
 /*
- * 光敏模块采集（ADC0）：周期读电压并打印（周期由 config.h 的 LIGHT_PERIOD_MS 配置）。
- * 后续拓展（如自动背光/灯光控制）基于 light_sensor_read 或本任务扩展。
+ * Light sensor sampling (ADC0): periodically read and log the voltage
+ * (period configured by LIGHT_PERIOD_MS in config.h).
+ * Future extensions (e.g. auto backlight / lighting control) can build on
+ * light_sensor_read or extend this task.
  */
 #include "light_sensor.h"
 
@@ -13,10 +15,10 @@
 
 #define QOS_LOG_TAG LOG_TAG_DEMO
 
-/* ---------- 可调参数 ---------- */
+/* ---------- Tunable parameters ---------- */
 #define LIGHT_TASK_STACK_SIZE 2048U
 
-/* 采集周期兜底默认值：config.h 中的 LIGHT_PERIOD_MS 优先 */
+/* Fallback sampling period: LIGHT_PERIOD_MS in config.h takes precedence */
 #ifndef LIGHT_PERIOD_MS
 #define LIGHT_PERIOD_MS 200U
 #endif
@@ -25,9 +27,9 @@ static qosa_task_t s_light_task = QOSA_NULL;
 static bool s_adc_ready = false;
 
 /**
- * @brief 初始化 ADC0 量程（只执行一次）。
+ * @brief Initialize the ADC0 range (runs only once).
  *
- * @return true 表示量程设置成功。
+ * @return true when the range was set successfully.
  */
 static bool light_adc_init(void)
 {
@@ -46,10 +48,10 @@ static bool light_adc_init(void)
 }
 
 /**
- * @brief 读取一次光敏模块电压（ADC0，mV），首次调用自动初始化量程。
+ * @brief Read the light sensor voltage once (ADC0, mV); initializes the range on first call.
  *
- * @param volt_mv 输出电压值，不可为空。
- * @return true 表示读取成功；false 表示参数为空、量程设置或 ADC 读取失败。
+ * @param volt_mv Output voltage, must not be NULL.
+ * @return true on success; false on NULL argument, range setup failure, or ADC read failure.
  */
 bool light_sensor_read(int *volt_mv)
 {
@@ -64,9 +66,9 @@ bool light_sensor_read(int *volt_mv)
 }
 
 /**
- * @brief 采集任务主体：每 LIGHT_PERIOD_MS 读一次 ADC0 电压并打印。
+ * @brief Sampling task body: read and log the ADC0 voltage every LIGHT_PERIOD_MS.
  *
- * @param argv 未使用。
+ * @param argv Unused.
  */
 static void light_task_entry(void *argv)
 {
@@ -87,9 +89,9 @@ static void light_task_entry(void *argv)
 }
 
 /**
- * @brief 创建光敏采集任务（周期 LIGHT_PERIOD_MS，仅创建一次）。
+ * @brief Create the light sampling task (period LIGHT_PERIOD_MS, created only once).
  *
- * 任务创建失败会打印错误日志并保持可重试状态。
+ * On creation failure an error is logged and the state stays retryable.
  */
 void light_sensor_app_start(void)
 {

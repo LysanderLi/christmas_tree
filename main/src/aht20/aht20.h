@@ -1,6 +1,7 @@
 /*
- * AHT20 温湿度传感器驱动（软件模拟 I2C / bit-bang）
- * 引脚宏在 config.h 中定义（物理 PIN 号 + 功能号），此处提供兜底默认值。
+ * AHT20 temperature/humidity sensor driver (software bit-bang I2C).
+ * Pin macros are defined in config.h (physical PIN number + mux function);
+ * fallback defaults are provided here.
  */
 #ifndef __AHT20_H__
 #define __AHT20_H__
@@ -10,7 +11,7 @@
 
 #include "config.h"
 
-/* 软件 I2C 引脚（模块物理 PIN 号）与复用功能号 */
+/* Software I2C pins (module physical PIN numbers) and mux function numbers */
 #ifndef AHT20_BB_SCL_PIN
 #define AHT20_BB_SCL_PIN              57
 #endif
@@ -24,39 +25,39 @@
 #define AHT20_BB_SDA_PIN_FUNC         4
 #endif
 
-/* 半个 SCL 周期的空循环次数（GPIO API 本身已有开销，速率约几十 kHz） */
+/* Busy-loop count per half SCL period (GPIO API overhead already limits the rate to tens of kHz) */
 #ifndef AHT20_BB_HALF_DELAY_LOOPS
 #define AHT20_BB_HALF_DELAY_LOOPS     50U
 #endif
 
-/* 释放 SCL 后等待其变高（时钟拉伸）的最大轮询次数 */
+/* Max polls waiting for SCL to go high after release (clock stretching) */
 #ifndef AHT20_BB_SCL_TIMEOUT_LOOPS
 #define AHT20_BB_SCL_TIMEOUT_LOOPS    1000U
 #endif
 
 typedef struct {
-    int32_t  temperature_tenths;  /* 0.1 摄氏度，范围 -400 ~ 850  */
-    uint32_t humidity_tenths;     /* 0.1 %RH，范围 0 ~ 1000        */
-    uint8_t  raw[6];              /* 原始帧：status + 湿度/温度    */
+    int32_t  temperature_tenths;  /* 0.1 degrees C, range -400 ~ 850 */
+    uint32_t humidity_tenths;     /* 0.1 %RH, range 0 ~ 1000         */
+    uint8_t  raw[6];              /* Raw frame: status + humidity/temperature */
 } aht20_sample_t;
 
 /**
- * @brief 初始化软件 I2C 总线并完成传感器软复位+校准。
+ * @brief Initialize the software I2C bus and perform sensor soft reset + calibration.
  *
- * @return true 表示传感器就绪，false 表示总线或传感器初始化失败。
+ * @return true when the sensor is ready, false on bus or sensor init failure.
  */
 bool aht20_init(void);
 
 /**
- * @brief 完成一次完整测量（未初始化时自动初始化，失败后下次自动重新复位）。
+ * @brief Perform one full measurement (auto-initializes if needed; re-resets on the next call after a failure).
  *
- * @param out 输出采样值（0.1℃ / 0.1%RH 及原始帧），不可为空。
- * @return true 表示测量成功且数值在有效范围内，false 表示失败。
+ * @param out Output sample (0.1 degrees C / 0.1 %RH plus raw frame), must not be NULL.
+ * @return true when the measurement succeeded and values are in range, false on failure.
  */
 bool aht20_read(aht20_sample_t *out);
 
 /**
- * @brief 创建周期采集任务（每 3 秒读取并发布到 sensor_data 队列，仅创建一次）。
+ * @brief Create the periodic sampling task (reads every 3 seconds and publishes a sensor sample event, created only once).
  */
 void aht20_app_start(void);
 

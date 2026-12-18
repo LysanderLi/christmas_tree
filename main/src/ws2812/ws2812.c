@@ -1,10 +1,10 @@
 /*
- * WS2812 灯带驱动（240 灯，SPI 4bit 编码）——移植自 led_mpu6500_demo。
+ * WS2812 LED strip driver (240 LEDs, SPI 4-bit encoding) -- ported from led_mpu6500_demo.
  *
- * 编码：每源 bit 展开为 SPI nibble（1->0xE=1110，0->0x8=1000），
- * SPI 3.25MHz 下每 nibble 1.23us，符合 WS2812 的 T0H/T1H 时序。
- * 帧布局：[复位 256B] [240 灯 x 12B] [复位 256B]。
- * 失败恢复：传输出错时关端口重开重试一次。
+ * Encoding: each source bit expands to an SPI nibble (1->0xE=1110, 0->0x8=1000);
+ * at SPI 3.25MHz each nibble takes 1.23us, matching the WS2812 T0H/T1H timing.
+ * Frame layout: [reset 256B] [240 LEDs x 12B] [reset 256B].
+ * Failure recovery: on transfer error, close and reopen the port and retry once.
  */
 #include "ws2812.h"
 
@@ -21,7 +21,7 @@
 
 #define QOS_LOG_TAG LOG_TAG_DEMO
 
-/* ---------- 参数（config.h 优先） ---------- */
+/* ---------- Parameters (config.h takes precedence) ---------- */
 #ifndef WS2812_LED_COUNT
 #define WS2812_LED_COUNT   240U
 #endif
@@ -38,32 +38,32 @@
 #define WS2812_SPI_CLK     QOSA_SPI_CLK_3_25MHZ
 #endif
 
-#define WS_BYTES_PER_LED 12U  /* 3 颜色 x 4 SPI 字节 */
-#define WS_RESET_BYTES   256U /* 前后复位段（>50us 低电平） */
+#define WS_BYTES_PER_LED 12U  /* 3 colors x 4 SPI bytes */
+#define WS_RESET_BYTES   256U /* Leading/trailing reset segments (>50us low) */
 #define WS_FRAME_SIZE    (WS_RESET_BYTES + WS2812_LED_COUNT * WS_BYTES_PER_LED + WS_RESET_BYTES)
 
-/* 字节 -> 4 SPI 字节查找表 */
+/* Byte -> 4 SPI bytes lookup table */
 static uint8_t s_lut[256][4];
-/* 发送帧缓冲，DMA 要求字对齐 */
+/* TX frame buffer; DMA requires word alignment */
 static uint8_t s_frame[WS_FRAME_SIZE] __attribute__((aligned(4)));
 
 static qosa_mutex_t s_lock = QOSA_NULL;
 static bool s_ready = false;
 static bool s_port_open = false;
 #ifndef WS2812_BRIGHTNESS
-#define WS2812_BRIGHTNESS 80U   /* 全局亮度 0~255 */
+#define WS2812_BRIGHTNESS 80U   /* Global brightness 0~255 */
 #endif
 
 static volatile bool s_strip_on = false;
 static volatile ws_effect_e s_effect = WS_EFFECT_RAINBOW;
 static volatile uint8_t s_brightness = WS2812_BRIGHTNESS;
 
-/* ---------- 效果/按键参数（config.h 优先） ---------- */
+/* ---------- Effect/key parameters (config.h takes precedence) ---------- */
 #ifndef WS2812_CHASE_STEP_MS
-#define WS2812_CHASE_STEP_MS 20U  /* 跑马灯：每点亮一颗灯的间隔 */
+#define WS2812_CHASE_STEP_MS 20U  /* Chase: interval per LED lit */
 #endif
 #ifndef WS2812_BLINK_PERIOD_MS
-#define WS2812_BLINK_PERIOD_MS 500U /* 闪烁：半周期（亮/灭各此时长） */
+#define WS2812_BLINK_PERIOD_MS 500U /* Blink: half period (lit/dark each last this long) */
 #endif
 #ifndef WS2812_KEY_PIN
 #define WS2812_KEY_PIN 50
@@ -72,28 +72,28 @@ static volatile uint8_t s_brightness = WS2812_BRIGHTNESS;
 #define WS2812_KEY_PIN_FUNC 0 /* GPIO37 */
 #endif
 #ifndef WS2812_CYCLE_ON_POWER
-#define WS2812_CYCLE_ON_POWER 1 /* 灭->亮时自动切换下一效果 */
+#define WS2812_CYCLE_ON_POWER 1 /* Auto-advance to the next effect on off->on */
 #endif
 #ifndef WS2812_BREATH_PERIOD_MS
-#define WS2812_BREATH_PERIOD_MS 3000U /* 呼吸：一个亮灭周期 */
+#define WS2812_BREATH_PERIOD_MS 3000U /* Breathing: one full bright/dark cycle */
 #endif
 #ifndef WS2812_COMET_TAIL
-#define WS2812_COMET_TAIL 20U /* 彗星尾长（颗） */
+#define WS2812_COMET_TAIL 20U /* Comet tail length (LEDs) */
 #endif
 #ifndef WS2812_COMET_STEP_MS
-#define WS2812_COMET_STEP_MS 25U /* 彗星：每步间隔 */
+#define WS2812_COMET_STEP_MS 25U /* Comet: step interval */
 #endif
 #ifndef WS2812_CANDY_SEG
-#define WS2812_CANDY_SEG 8U /* 圣诞色：每段灯数 */
+#define WS2812_CANDY_SEG 8U /* Christmas colors: LEDs per segment */
 #endif
 #ifndef WS2812_CANDY_STEP_MS
-#define WS2812_CANDY_STEP_MS 60U /* 圣诞色：每滚动一颗的间隔 */
+#define WS2812_CANDY_STEP_MS 60U /* Christmas colors: scroll interval per LED */
 #endif
 
 /**
- * @brief 设置灯光效果模式（运行时可切换，开关灯不改模式）。
+ * @brief Set the lighting effect mode (switchable at runtime; on/off toggles keep the mode).
  *
- * @param effect 效果模式，非法值忽略。
+ * @param effect Effect mode; invalid values are ignored.
  */
 void ws2812_set_effect(ws_effect_e effect)
 {
@@ -108,9 +108,9 @@ void ws2812_set_effect(ws_effect_e effect)
 }
 
 /**
- * @brief 查询当前灯光效果模式。
+ * @brief Query the current lighting effect mode.
  *
- * @return 当前模式。
+ * @return The current mode.
  */
 ws_effect_e ws2812_get_effect(void)
 {
@@ -128,7 +128,7 @@ uint8_t ws2812_get_brightness(void)
 }
 
 /**
- * @brief 构建字节到 4 SPI 字节的编码查找表（1->0xE，0->0x8）。
+ * @brief Build the byte-to-4-SPI-bytes encoding lookup table (1->0xE, 0->0x8).
  */
 static void ws_build_lut(void)
 {
@@ -149,7 +149,7 @@ static void ws_build_lut(void)
 }
 
 /**
- * @brief 配置 SPI 帧格式：CPOL0/CPHA0、MSB、1 字节宽、软件 NSS。
+ * @brief Configure the SPI frame format: CPOL0/CPHA0, MSB first, 1-byte width, software NSS.
  */
 static void ws_apply_frame_config(void)
 {
@@ -165,9 +165,9 @@ static void ws_apply_frame_config(void)
 }
 
 /**
- * @brief 数据引脚复用为 SPI MOSI 并拉满驱动能力（长走线边沿更干净）。
+ * @brief Mux the data pin to SPI MOSI and set maximum drive strength (cleaner edges on long wires).
  *
- * @return true 表示成功，false 表示复用失败。
+ * @return true on success, false on mux failure.
  */
 static bool ws_mux_pin(void)
 {
@@ -189,7 +189,7 @@ static bool ws_mux_pin(void)
 }
 
 /**
- * @brief 发送前校验引脚复用未被平台子系统抢走，被改则恢复。
+ * @brief Before sending, verify the pin mux was not stolen by a platform subsystem; restore if changed.
  */
 static void ws_ensure_pinmux(void)
 {
@@ -203,9 +203,9 @@ static void ws_ensure_pinmux(void)
 }
 
 /**
- * @brief 关闭（若已开）并重新初始化 SPI 端口。
+ * @brief Close (if open) and re-initialize the SPI port.
  *
- * @return true 表示成功，false 表示引脚复用或端口初始化失败。
+ * @return true on success, false on pin mux or port init failure.
  */
 static bool ws_spi_reopen(void)
 {
@@ -225,10 +225,10 @@ static bool ws_spi_reopen(void)
 }
 
 /**
- * @brief 发送帧缓冲，失败时重开端口重试一次。
+ * @brief Send the frame buffer; on failure reopen the port and retry once.
  *
- * @param phase 错误日志中的调用阶段标签。
- * @return true 表示发送成功（含重试成功）。
+ * @param phase Call-phase label used in error logs.
+ * @return true on success (including a successful retry).
  */
 static bool ws_spi_send(const char *phase)
 {
@@ -250,11 +250,11 @@ static bool ws_spi_send(const char *phase)
 }
 
 /**
- * @brief 初始化灯带驱动：互斥锁、编码表、引脚复用+驱动能力、SPI 端口、复位帧。
+ * @brief Initialize the strip driver: mutex, encoding table, pin mux + drive strength, SPI port, reset frame.
  *
- * 幂等。
+ * Idempotent.
  *
- * @return true 表示就绪，false 表示任一步失败（已打印错误日志）。
+ * @return true when ready, false if any step fails (error logged).
  */
 bool ws2812_init(void)
 {
@@ -283,11 +283,11 @@ bool ws2812_init(void)
 }
 
 /**
- * @brief 发送一帧 RGB 数据（内部转 GRB 并 4bit 编码，互斥保护）。
+ * @brief Send one frame of RGB data (converted to GRB and 4-bit encoded internally, mutex-protected).
  *
- * @param rgb RGB888 数组，每灯 3 字节。
- * @param count 灯数，超过 WS2812_LED_COUNT 截断，不足补黑。
- * @return true 表示发送成功，false 表示未初始化/参数非法/SPI 失败。
+ * @param rgb RGB888 array, 3 bytes per LED.
+ * @param count LED count, clamped to WS2812_LED_COUNT; missing LEDs are filled black.
+ * @return true on success, false when not initialized / invalid arguments / SPI failure.
  */
 bool ws2812_show(const uint8_t *rgb, uint16_t count)
 {
@@ -306,12 +306,12 @@ bool ws2812_show(const uint8_t *rgb, uint16_t count)
     memset(s_frame, 0, WS_RESET_BYTES);
     pos = WS_RESET_BYTES;
     for (i = 0; i < count; i++) {
-        /* 输入 RGB，WS2812 线序 GRB */
+        /* Input is RGB; WS2812 wire order is GRB */
         memcpy(&s_frame[pos], s_lut[rgb[i * 3 + 1]], 4); pos += 4;
         memcpy(&s_frame[pos], s_lut[rgb[i * 3 + 0]], 4); pos += 4;
         memcpy(&s_frame[pos], s_lut[rgb[i * 3 + 2]], 4); pos += 4;
     }
-    /* 不足全量时剩余灯补黑，避免残留旧色 */
+    /* Fill remaining LEDs black when count is short, avoiding stale colors */
     if (count < WS2812_LED_COUNT) {
         memset(&s_frame[pos], 0, WS_RESET_BYTES + WS2812_LED_COUNT * WS_BYTES_PER_LED - pos);
     }
@@ -321,14 +321,14 @@ bool ws2812_show(const uint8_t *rgb, uint16_t count)
 }
 
 /**
- * @brief 灯带开关（线程安全）。灭转亮沿按 WS2812_CYCLE_ON_POWER 自动切换下一效果。
+ * @brief Strip on/off switch (thread-safe). The off->on edge auto-advances to the next effect per WS2812_CYCLE_ON_POWER.
  *
- * @param on true 开，false 关。
+ * @param on true = on, false = off.
  */
 void ws2812_set_on(bool on)
 {
 #if WS2812_CYCLE_ON_POWER
-    /* 灭->亮沿：自动切到下一效果（按键仍可随时手动切换） */
+    /* Off->on edge: auto-advance to the next effect (the key can still switch manually anytime) */
     if (on && !s_strip_on) {
         s_effect = (ws_effect_e)(((int)s_effect + 1) % (int)WS_EFFECT_MAX);
         if (LOG_WS2812_ENABLE) {
@@ -346,9 +346,9 @@ void ws2812_set_on(bool on)
 }
 
 /**
- * @brief 查询灯带当前开关状态。
+ * @brief Query the current strip on/off state.
  *
- * @return true 表示开。
+ * @return true when on.
  */
 bool ws2812_is_on(void)
 {
@@ -356,17 +356,18 @@ bool ws2812_is_on(void)
 }
 
 /* ============================================================
- * 效果任务：炫彩（HSV 色轮彩虹铺满灯带）+ 平移（相位随时间递增，
- * 颜色沿灯带向后流动）。速度/帧率由 config.h 宏控制。
+ * Effect task: rainbow (HSV color wheel spread across the strip) + scrolling
+ * (phase increases over time so colors flow along the strip).
+ * Speed/frame rate are controlled by macros in config.h.
  * ============================================================ */
 #ifndef WS2812_FRAME_MS
-#define WS2812_FRAME_MS   30U   /* 渲染帧间隔 */
+#define WS2812_FRAME_MS   30U   /* Render frame interval */
 #endif
 #ifndef WS2812_HUE_STEP
-#define WS2812_HUE_STEP   2U    /* 每帧色相推进量（平移速度） */
+#define WS2812_HUE_STEP   2U    /* Hue advance per frame (scroll speed) */
 #endif
 #ifndef WS2812_HUE_SPREAD
-#define WS2812_HUE_SPREAD 256U  /* 整条灯带覆盖的色相范围（256=整圈彩虹） */
+#define WS2812_HUE_SPREAD 256U  /* Hue range covered by the whole strip (256 = full rainbow) */
 #endif
 
 
@@ -375,23 +376,23 @@ bool ws2812_is_on(void)
 static qosa_task_t s_ws_task = QOSA_NULL;
 static uint8_t s_rgb[WS2812_LED_COUNT * 3];
 
-/* 相位用 8.8 定点累加：每帧推进 HUE_STEP_X256/256 个色相，
- * 支持小于 1 的步进，高帧率下移动依然细腻无跳变 */
+/* Phase accumulates in 8.8 fixed point: advances HUE_STEP_X256/256 hue per frame,
+ * supporting sub-1 steps so motion stays smooth without jumps at high frame rates */
 #ifndef WS2812_HUE_STEP_X256
-#define WS2812_HUE_STEP_X256 128U /* 0.5 色相/帧 */
+#define WS2812_HUE_STEP_X256 128U /* 0.5 hue/frame */
 #endif
 
 /**
- * @brief HSV 转 RGB（h:0~255 映射整圈色轮，s/v:0~255）。
+ * @brief HSV to RGB (h:0~255 maps the full color wheel, s/v:0~255).
  *
- * 六扇区线性插值，纯整数运算。
+ * Six-sector linear interpolation, pure integer math.
  *
- * @param h 色相。
- * @param s 饱和度。
- * @param v 明度。
- * @param r 输出红分量。
- * @param g 输出绿分量。
- * @param b 输出蓝分量。
+ * @param h Hue.
+ * @param s Saturation.
+ * @param v Value.
+ * @param r Output red component.
+ * @param g Output green component.
+ * @param b Output blue component.
  */
 static void ws_hsv(uint8_t h, uint8_t s, uint8_t v, uint8_t *r, uint8_t *g, uint8_t *b)
 {
@@ -412,29 +413,29 @@ static void ws_hsv(uint8_t h, uint8_t s, uint8_t v, uint8_t *r, uint8_t *g, uint
 }
 
 /**
- * @brief 效果任务主体：开灯时每帧渲染彩虹并推进相位（颜色后移），
- *        关灯时清一次灯带后低频轮询开关。
+ * @brief Effect task body: while on, render the rainbow each frame and advance the phase
+ *        (colors scroll); while off, clear the strip once then poll the switch at low rate.
  *
- * @param argv 未使用。
+ * @param argv Unused.
  */
-/* ---------- 模式切换按键（中断） ---------- */
+/* ---------- Mode-switch key (interrupt) ---------- */
 static qosa_gpio_num_e s_key_gpio = QOSA_GPIO_MAX;
 static volatile uint32_t s_key_last_ms = 0;
 
 /**
- * @brief 按键中断回调：软件消抖后循环切换效果模式。
+ * @brief Key interrupt callback: cycle the effect mode after software debounce.
  *
- * ISR 上下文只做枚举递增（轻量）；模式记忆在 s_effect，
- * 关灯/开灯不改变模式，恢复时沿用上一次效果。
+ * The ISR only increments the enum (lightweight); the mode is remembered in
+ * s_effect -- turning the strip off/on keeps the mode, resuming the last effect.
  *
- * @param argv 未使用。
+ * @param argv Unused.
  */
 static void ws_key_isr(void *argv)
 {
     uint32_t now = qosa_get_system_tick_cnt();
 
     (void)argv;
-    /* 消抖：距上次触发 <300ms 忽略（tick 按 ms 近似，硬件消抖另开） */
+    /* Debounce: ignore triggers <300ms after the last one (tick approximated as ms; hardware debounce also enabled) */
     if (now - s_key_last_ms < 300U) {
         return;
     }
@@ -443,9 +444,9 @@ static void ws_key_isr(void *argv)
 }
 
 /**
- * @brief 初始化按键引脚：GPIO 输入上拉 + 下降沿中断（按下接地）。
+ * @brief Initialize the key pin: GPIO input with pull-up + falling-edge interrupt (press connects to ground).
  *
- * @return true 表示配置成功。
+ * @return true when configured successfully.
  */
 static bool ws_key_init(void)
 {
@@ -486,23 +487,23 @@ static bool ws_key_init(void)
 }
 
 /**
- * @brief 效果任务主体：按当前模式渲染（彩虹流动/跑马灯/闪烁）。
+ * @brief Effect task body: render according to the current mode (rainbow/chase/blink/...).
  *
- * 模式由按键中断循环切换并记忆；关灯只熄灯带不改模式，
- * 再开灯恢复上一次效果。
+ * The key interrupt cycles and remembers the mode; turning off only blanks the
+ * strip without changing the mode, so turning on resumes the last effect.
  *
- * @param argv 未使用。
+ * @param argv Unused.
  */
 static void ws_task_entry(void *argv)
 {
-    uint16_t phase = 0;      /* 彩虹相位 8.8 定点 */
-    uint16_t chase_pos = 0;  /* 跑马灯已点亮到的位置 */
-    bool blink_lit = false;  /* 闪烁当前亮/灭 */
+    uint16_t phase = 0;      /* Rainbow phase, 8.8 fixed point */
+    uint16_t chase_pos = 0;  /* Chase: position lit so far */
+    bool blink_lit = false;  /* Blink: currently lit/dark */
     uint32_t blink_last = 0;
-    uint16_t breath_phase = 0; /* 呼吸相位 0~65535 三角波 */
-    uint8_t breath_hue = 0;    /* 呼吸当前色相 */
-    uint16_t comet_pos = 0;    /* 彗星头位置 */
-    uint16_t candy_off = 0;    /* 圣诞色滚动偏移 */
+    uint16_t breath_phase = 0; /* Breathing phase, 0~65535 triangle wave */
+    uint8_t breath_hue = 0;    /* Breathing current hue */
+    uint16_t comet_pos = 0;    /* Comet head position */
+    uint16_t candy_off = 0;    /* Christmas colors scroll offset */
     ws_effect_e last_effect = WS_EFFECT_MAX;
     bool was_on = false;
 
@@ -514,7 +515,7 @@ static void ws_task_entry(void *argv)
         qosa_task_delete(QOSA_NULL);
         return;
     }
-    (void)ws_key_init(); /* 按键失败不阻断灯效 */
+    (void)ws_key_init(); /* Key failure does not block the light effects */
 
     while (1) {
         if (ws2812_is_on()) {
@@ -522,7 +523,7 @@ static void ws_task_entry(void *argv)
             uint16_t i;
 
             if (eff != last_effect) {
-                /* 切换效果：重置该效果的动画状态 */
+                /* Effect switched: reset that effect's animation state */
                 chase_pos = 0;
                 blink_lit = false;
                 blink_last = 0;
@@ -545,7 +546,7 @@ static void ws_task_entry(void *argv)
                 phase = (uint16_t)(phase + WS2812_HUE_STEP_X256);
                 qosa_task_sleep_ms(WS2812_FRAME_MS);
             } else if (eff == WS_EFFECT_CHASE) {
-                /* 从头依次点亮（彩虹配色），全亮后清空重来 */
+                /* Light LEDs one by one from the start (rainbow colors); clear and restart when all lit */
                 uint8_t h = (uint8_t)((uint32_t)chase_pos * 256U / WS2812_LED_COUNT);
 
                 ws_hsv(h, 255, s_brightness,
@@ -558,7 +559,7 @@ static void ws_task_entry(void *argv)
                 }
                 qosa_task_sleep_ms(WS2812_CHASE_STEP_MS);
             } else if (eff == WS_EFFECT_BREATHING) {
-                /* 三角波亮度：0->峰->0 一个周期；每周期结束换色 */
+                /* Triangle-wave brightness: 0->peak->0 per cycle; change hue at each cycle end */
                 uint16_t tri = (breath_phase < 32768U) ? (breath_phase >> 7)
                                                        : ((65535U - breath_phase) >> 7);
                 uint8_t v = (uint8_t)(((uint32_t)tri * s_brightness) / 511U);
@@ -575,19 +576,19 @@ static void ws_task_entry(void *argv)
                         step = 1;
                     }
                     if ((uint32_t)breath_phase + step >= 65536U) {
-                        breath_hue = (uint8_t)(breath_hue + 40U); /* 换色 */
+                        breath_hue = (uint8_t)(breath_hue + 40U); /* Change hue */
                     }
                     breath_phase = (uint16_t)(breath_phase + step);
                 }
                 qosa_task_sleep_ms(WS2812_FRAME_MS);
             } else if (eff == WS_EFFECT_COMET) {
-                /* 亮头 + 指数衰减尾（每颗减半），其余全黑 */
+                /* Bright head + exponentially fading tail (halved per LED), everything else black */
                 uint16_t k;
 
                 memset(s_rgb, 0, sizeof(s_rgb));
                 for (k = 0; k < WS2812_COMET_TAIL && k <= comet_pos; k++) {
                     uint16_t idx = comet_pos - k;
-                    uint8_t v = (uint8_t)(s_brightness >> (k / 3)); /* 每3颗减半 */
+                    uint8_t v = (uint8_t)(s_brightness >> (k / 3)); /* Halve every 3 LEDs */
 
                     if (v == 0) {
                         break;
@@ -602,7 +603,7 @@ static void ws_task_entry(void *argv)
                 }
                 qosa_task_sleep_ms(WS2812_COMET_STEP_MS);
             } else if (eff == WS_EFFECT_CANDYCANE) {
-                /* 红/绿/白三段循环，随偏移滚动 */
+                /* Red/green/white three-segment cycle, scrolling with the offset */
                 static const uint8_t candy[3][3] = {{255, 0, 0}, {0, 255, 0}, {255, 255, 255}};
 
                 for (i = 0; i < WS2812_LED_COUNT; i++) {
@@ -616,7 +617,7 @@ static void ws_task_entry(void *argv)
                 (void)ws2812_show(s_rgb, WS2812_LED_COUNT);
                 candy_off++;
                 qosa_task_sleep_ms(WS2812_CANDY_STEP_MS);
-            } else { /* BLINK：全带同色亮灭交替 */
+            } else { /* BLINK: whole strip alternates lit/dark in one color */
                 uint32_t now = qosa_get_system_tick_cnt();
 
                 if (now - blink_last >= WS2812_BLINK_PERIOD_MS) {
@@ -627,7 +628,7 @@ static void ws_task_entry(void *argv)
                             ws_hsv((uint8_t)(phase >> 8), 255, s_brightness,
                                    &s_rgb[i * 3], &s_rgb[i * 3 + 1], &s_rgb[i * 3 + 2]);
                         }
-                        phase = (uint16_t)(phase + 32U * 256U); /* 每次亮起换色 */
+                        phase = (uint16_t)(phase + 32U * 256U); /* Change hue on each lit phase */
                     } else {
                         memset(s_rgb, 0, sizeof(s_rgb));
                     }
@@ -641,7 +642,7 @@ static void ws_task_entry(void *argv)
                 memset(s_rgb, 0, sizeof(s_rgb));
                 (void)ws2812_show(s_rgb, WS2812_LED_COUNT);
                 was_on = false;
-                last_effect = WS_EFFECT_MAX; /* 再开灯时重置动画状态，模式保留 */
+                last_effect = WS_EFFECT_MAX; /* Reset animation state when turned on again; the mode is kept */
             }
             qosa_task_sleep_ms(100);
         }
@@ -649,9 +650,9 @@ static void ws_task_entry(void *argv)
 }
 
 /**
- * @brief 创建灯带效果任务与按键中断（仅创建一次）。
+ * @brief Create the strip effect task and key interrupt (created only once).
  *
- * 任务创建失败会打印错误日志并保持可重试状态。
+ * On creation failure an error is logged and the state stays retryable.
  */
 void ws2812_app_start(void)
 {

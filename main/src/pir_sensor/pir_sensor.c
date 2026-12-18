@@ -1,7 +1,8 @@
 /*
- * HC-SR501 人体红外感应模块：OUT 高电平=感应到人，低电平=无人。
- * 周期采集电平并更新全局状态 g_pir_person_present，供电灯联动等后续模块查询。
- * 引脚/功能号/采集周期在 config.h 配置。
+ * HC-SR501 PIR motion sensor module: OUT high = person present, low = nobody.
+ * Periodically samples the level and updates the global g_pir_person_present
+ * for other modules (e.g. lighting logic) to query.
+ * Pin / mux function / sampling period are configured in config.h.
  */
 #include "pir_sensor.h"
 
@@ -15,10 +16,10 @@
 
 #define QOS_LOG_TAG LOG_TAG_DEMO
 
-/* ---------- 可调参数 ---------- */
+/* ---------- Tunable parameters ---------- */
 #define PIR_TASK_STACK_SIZE 2048U
 
-/* 采集周期兜底默认值：config.h 中的 PIR_PERIOD_MS 优先 */
+/* Fallback sampling period: PIR_PERIOD_MS in config.h takes precedence */
 #ifndef PIR_PERIOD_MS
 #define PIR_PERIOD_MS 200U
 #endif
@@ -30,11 +31,11 @@ static qosa_gpio_num_e s_pir_gpio = QOSA_GPIO_MAX;
 static bool s_pin_ready = false;
 
 /**
- * @brief 初始化 PIR 引脚：查默认配置、复用为 GPIO、输入无上下拉。
+ * @brief Initialize the PIR pin: look up the default config, mux to GPIO, input without pulls.
  *
- * 幂等；HC-SR501 OUT 为推挽输出，无需拉阻。
+ * Idempotent; HC-SR501 OUT is push-pull, so no pull resistor is needed.
  *
- * @return true 表示引脚就绪，false 表示任一步失败（已打印错误日志）。
+ * @return true when the pin is ready, false if any step fails (error logged).
  */
 bool pir_sensor_init(void)
 {
@@ -52,7 +53,7 @@ bool pir_sensor_init(void)
         QLOGE("[tree] pir: pin %d func %d set failed", (int)PIR_OUT_PIN, (int)PIR_OUT_PIN_FUNC);
         return false;
     }
-    /* HC-SR501 OUT 为推挽输出，输入无需上下拉 */
+    /* HC-SR501 OUT is push-pull; the input needs no pull-up/down */
     if (qosa_gpio_init(s_pir_gpio, QOSA_GPIO_DIRECTION_INPUT, QOSA_GPIO_PULL_NONE,
                        QOSA_GPIO_LEVEL_LOW) != QOSA_GPIO_SUCCESS) {
         QLOGE("[tree] pir: gpio %d init failed", (int)s_pir_gpio);
@@ -64,11 +65,11 @@ bool pir_sensor_init(void)
 }
 
 /**
- * @brief 采集任务主体：每 PIR_PERIOD_MS 读一次 OUT 电平更新全局状态。
+ * @brief Sampling task body: read the OUT level every PIR_PERIOD_MS and update the global state.
  *
- * 状态翻转时打印一条日志（高=有人，低=无人），避免周期刷屏。
+ * Logs once per state flip (high = person, low = nobody) to avoid log flooding.
  *
- * @param argv 未使用。
+ * @param argv Unused.
  */
 static void pir_task_entry(void *argv)
 {
@@ -103,9 +104,9 @@ static void pir_task_entry(void *argv)
 }
 
 /**
- * @brief 创建人体感应采集任务（周期 PIR_PERIOD_MS，仅创建一次）。
+ * @brief Create the PIR sampling task (period PIR_PERIOD_MS, created only once).
  *
- * 任务创建失败会打印错误日志并保持可重试状态。
+ * On creation failure an error is logged and the state stays retryable.
  */
 void pir_sensor_app_start(void)
 {

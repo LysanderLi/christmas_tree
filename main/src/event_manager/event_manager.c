@@ -1,8 +1,9 @@
 /*
- * 事件管理器实现：静态订阅表 + 同步分发。
- * 参考 QuecPython solution-wearable 的 EventMesh（subscribe/publish）。
- * 订阅仅发生在启动阶段（boot 任务串行拉起各模块），运行期只读表，
- * 故无需加锁；如将来支持运行期动态订阅，需补互斥。
+ * Event manager implementation: static subscription table + synchronous dispatch.
+ * Modeled on the QuecPython solution-wearable EventMesh (subscribe/publish).
+ * Subscriptions only happen during boot (the boot task starts modules serially);
+ * the table is read-only at runtime, so no locking is needed. Add a mutex if
+ * runtime dynamic subscription is ever supported.
  */
 #include "event_manager.h"
 
@@ -16,9 +17,9 @@
 static event_cb_t s_subscribers[EVT_MAX][EVENT_MAX_SUBSCRIBERS];
 
 /**
- * @brief 初始化事件管理器：清空订阅表。可重复调用。
+ * @brief Initialize the event manager: clear the subscription table. May be called repeatedly.
  *
- * @return true 表示就绪。
+ * @return true when ready.
  */
 bool event_manager_init(void)
 {
@@ -35,11 +36,11 @@ bool event_manager_init(void)
 }
 
 /**
- * @brief 订阅事件（每事件最多 EVENT_MAX_SUBSCRIBERS 个订阅者，重复订阅忽略）。
+ * @brief Subscribe to an event (at most EVENT_MAX_SUBSCRIBERS per event, duplicates ignored).
  *
- * @param id 事件 ID。
- * @param cb 回调，不可为空。
- * @return true 表示订阅成功（或已订阅），false 表示参数非法或订阅表满。
+ * @param id Event ID.
+ * @param cb Callback, must not be NULL.
+ * @return true on success (or already subscribed), false on invalid arguments or a full table.
  */
 bool event_subscribe(event_id_e id, event_cb_t cb)
 {
@@ -50,7 +51,7 @@ bool event_subscribe(event_id_e id, event_cb_t cb)
     }
     for (j = 0; j < EVENT_MAX_SUBSCRIBERS; j++) {
         if (s_subscribers[id][j] == cb) {
-            return true; /* 已订阅 */
+            return true; /* Already subscribed */
         }
     }
     for (j = 0; j < EVENT_MAX_SUBSCRIBERS; j++) {
@@ -64,12 +65,12 @@ bool event_subscribe(event_id_e id, event_cb_t cb)
 }
 
 /**
- * @brief 同步发布事件：在发布者任务上下文依次调用所有订阅回调。
+ * @brief Publish an event synchronously: invoke all subscribed callbacks in the publisher's task context.
  *
- * 无订阅者时静默返回。
+ * Returns silently when there are no subscribers.
  *
- * @param id 事件 ID。
- * @param data 事件负载，可为空。
+ * @param id Event ID.
+ * @param data Event payload, may be NULL.
  */
 void event_publish(event_id_e id, const void *data)
 {

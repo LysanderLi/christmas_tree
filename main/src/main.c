@@ -18,17 +18,19 @@
 #include "qosa_dev_eigen.h"
 #include "unirtos_app_init_registry.h"
 
-/* 启动任务栈：只做电压域/队列/拉起子任务，1KB 足够 */
+/* Boot task stack: only sets voltage domain/queues and spawns subtasks; 1KB is enough */
 #define CHRISTMAS_TREE_BOOT_TASK_STACK_SIZE 1024
 
 static qosa_task_t g_boot_task = QOSA_NULL;
 
 /**
- * @brief 启动任务：切电压域、建消息队列、拉起采集/显示两个任务后自删。
+ * @brief Boot task: switch voltage domain, create message queues, spawn the
+ *        sampling/display tasks, then delete itself.
  *
- * 硬件操作不放系统按序初始化回调里，避免阻塞启动流程。
+ * Hardware operations are kept out of the system ordered-init callback
+ * to avoid blocking the boot flow.
  *
- * @param argv 未使用。
+ * @param argv Unused.
  */
 static void christmas_tree_boot_task(void *argv)
 {
@@ -36,18 +38,18 @@ static void christmas_tree_boot_task(void *argv)
 
     QLOGI("[tree] main: boot task start");
 
-    /* AHT20 与 LCD 同为 3.3V 逻辑，切换 GPIO 电源域 */
+    /* AHT20 and LCD both use 3.3V logic; switch the GPIO power domain */
     if (qosa_gpio_set_voltage(VOL_3_30V) != QOSA_GPIO_SUCCESS) {
         QLOGW("[tree] main: set GPIO voltage 3.3V failed");
     }
 
     if (event_manager_init()) {
-        app_logic_init(); /* 先订阅联动逻辑，再启动各任务 */
+        app_logic_init(); /* Subscribe the app logic first, then start the tasks */
         lcd_app_start();
         aht20_app_start();
         light_sensor_app_start();
         pir_sensor_app_start();
-        ws2812_app_start(); /* 灯带开关由 app_logic 按光敏/人体事件驱动 */
+        ws2812_app_start(); /* Strip on/off is driven by app_logic from light/PIR events */
         QLOGI("[tree] main: tasks started");
     } else {
         QLOGE("[tree] main: event manager init failed, abort");
@@ -57,10 +59,10 @@ static void christmas_tree_boot_task(void *argv)
 }
 
 /**
- * @brief 应用初始化入口：仅创建启动任务，立即返回。
+ * @brief Application init entry: only creates the boot task and returns immediately.
  *
- * UNIRTOS_APP_EXPORT 是系统按序初始化回调，不宜直接做硬件初始化；
- * 实际初始化在启动任务中异步完成。
+ * UNIRTOS_APP_EXPORT is a system ordered-init callback and should not do
+ * hardware init directly; the actual init runs asynchronously in the boot task.
  */
 void unir_christmas_tree_init(void)
 {

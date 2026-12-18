@@ -2,27 +2,28 @@
 
 [English](README.md)
 
-智能圣诞树是一个基于UniRTOS构建的节日装饰示例，使用EG800Z QuecDuino开发板、1.54寸240×240 ST7789 LCD、240颗WS2812灯带、AHT20温湿度传感器、光敏模块和HC-SR501人体红外传感器。
+智能圣诞树是一个基于UniRTOS构建的节日装饰示例，使用EG800Z QuecZ开发板、1.54寸240×240 ST7789 LCD、240颗WS2812灯带、AHT20温湿度传感器、光敏模块和HC-SR501人体红外传感器。
 
 本项目将传感器采集、事件驱动架构和灯光渲染结合：LCD显示圣诞主题界面（标题、线框圣诞树、动态下雪动画）与实时温湿度、灯光状态；灯带提供彩虹流动、跑马灯、闪烁、呼吸、彗星拖尾、圣诞红绿白六种效果，可通过按键中断循环切换，灯带每次由灭转亮时也会自动切换下一效果。光敏电压高于阈值或感应到人体活动时灯带自动点亮，反之熄灭，屏幕Light状态与灯带同步。
 
 该项目重点展示UniRTOS在双SPI外设协同、ADC、GPIO中断、PWM、消息队列与事件订阅/发布解耦、多任务协同方面的能力，可作为智能装饰灯、传感器联动和事件驱动应用的参考示例。
 
-<img src="./media/christmas_tree.png" style="zoom: 67%;" />
+<img src="./media/christmas_tree.png"  />
 
 ## 开发资源
 
-| 资源名称 | 数量 | 简要描述 | 获取方法 |
+| 资源名称         | 数量 | 简要描述                                            | 获取方法                                                     |
 | :------- | :--- | :------- | :------- |
-| QuecDuino开发板 | 1 | EG800Z开发板，项目构建配置使用EG800ZCN_LA。 | [点此购买](https://www.quecmall.com/goods-detail/2c90800b9e4a2da8019e71fa2b3000df) |
-| USB数据线 | 1 | 用于连接PC和开发板，非"仅充电"类型的USB-A转USB-C。 | 自行准备 |
-| PC | 1 | 系统为Windows 10/Windows 11。 | 自行准备 |
-| ST7789 LCD模块 | 1 | 1.54寸240×240，SPI接口，带CS/DC/RES/BLK引脚。 | 自行准备 |
-| WS2812灯带 | 1 | 240颗灯珠；本示例缠绕于螺旋塔支架。供电需满足灯带负载。 | 自行准备 |
-| AHT20模块 | 1 | I2C温湿度传感器，本示例使用软件GPIO模拟I2C。 | 自行准备 |
-| 光敏模块 | 1 | 模拟电压输出，接ADC0；亮环境电压升高。 | 自行准备 |
-| HC-SR501模块 | 1 | 人体红外感应，OUT高电平表示感应到人。 | 自行准备 |
-| 杜邦线及电源 | 按需 | 用于外设连接，并提供满足灯带负载要求的电源。 | 自行准备 |
+| QuecZ开发板      | 1    | EG800Z开发板，项目构建配置使用EG800ZCN_LA           | [点此购买](https://www.quecmall.com/goods-detail/2c90800b9e4a2da8019e71fa2b3000df) |
+| USB数据线        | 1    | 用于连接PC和开发板，非“仅充电”类型的USB-A转USB-C    | 自行准备                                                     |
+| PC               | 1    | 系统为Windows 10/Windows 11                         | 自行准备                                                     |
+| ST7789 LCD模块   | 1    | 1.54英寸、240×240像素，SPI接口，带CS/DC/RES/BLK引脚 | [参考链接](https://item.taobao.com/item.htm?abbucket=4&id=926838660153&mi_id=0000GnSF5GYavY6ixB67qT7gJACrvyYrlQE2oLnvrReaTQw&ns=1&priceTId=2147828a17960020276161344e1e56&skuId=5974085779299&spm=a21n57.1.hoverItem.3&utparam={) |
+| WS2812灯带       | 1    | 240颗灯珠，灯带缠绕于螺旋塔支架                     | [参考链接](https://detail.tmall.com/item.htm?ali_refid=a3_mm_12852562_1778064_116286300242:1841647946:H:灯带夜市摆摊专用:b959ac652fa3ad0d1923eba18c67083b&ali_trackid=282_b959ac652fa3ad0d1923eba18c67083b&id=1093713035267&mi_id=00004Jr21aXlloU_W3KCNTbyARn1dtT5Fbr2aebJgfz6dAY&mm_sceneid=1_0_6845088244_0_1&priceTId=213e017c17957782515961489e2a5f&skuId=6152171737224&spm=a21n57.1.hoverItem.4&utparam={) |
+| AHT20模块        | 1    | 温湿度传感器，本示例温湿度数据来源                  | [参考链接](https://item.taobao.com/item.htm?abbucket=4&id=948969915117&mi_id=0000bBtE7IYj0KJyrq94y51hkmo2CYhmabfQy14U1ZJ2DqM&ns=1&priceTId=2147832817967188361045549e1ec9&skuId=6029708599450&spm=a21n57.1.hoverItem.2&utparam={) |
+| 光敏模块         | 1    | 感应环境光变化                                      | [参考链接](https://item.taobao.com/item.htm?abbucket=4&id=695188142448&mi_id=0000aMpVVzHarF2EPLX9z4J13j4mqgHoiK1dZM5hhf3uRYg&ns=1&priceTId=215047c917960038868653950e2013&skuId=4935274241781&spm=a21n57.1.hoverItem.4&utparam={) |
+| HC-SR501模块     | 1    | 人体红外感应，探测人体活动                          | [参考链接](https://detail.tmall.com/item.htm?ali_refid=a3_mm_12852562_1778064_116286300242:1256430174:N:传感器红外线:a81be98c138df003fac813b375be50f5&ali_trackid=1_a81be98c138df003fac813b375be50f5&id=614313963358&mi_id=000082qbmo46rjPNBQmaCASisXg939gFCyq4Q35p4PMBZ5s&mm_sceneid=1_0_666480043_0_0&priceTId=215047c917960035030313554e2013&skuId=4320694984111&spm=a21n57.1.hoverItem.7&utparam={) |
+| 杜邦线及电源     | 按需 | 用于外设连接，并提供满足灯带负载要求的独立电源      | 自行准备                                                     |
+| 圣诞树支架及辅材 | 1套  | 可使用亚克力底盘、亚克力管、透明鱼线搭建螺旋塔支架  | 自行准备                                                     |
 
 ## 快速上手
 
@@ -30,24 +31,24 @@
 
 接线前请断电。引脚编号为开发板引脚编号，而非GPIO编号。
 
-| 外设信号 | 开发板连接 | 说明 |
+| 外设信号         | 开发板连接 | 说明                                      |
 | :------- | :--------- | :--- |
-| LCD VCC / GND | 3.3 V / GND | 与开发板共地。 |
-| LCD SDA（MOSI） | PIN 63 | SPI1_MOSI，复用功能1。 |
-| LCD SCL（SCLK） | PIN 49 | SPI1_SCLK，复用功能1。 |
-| LCD CS | PIN 64 | SPI1_SSn0，复用功能1，硬件片选。 |
-| LCD DC | PIN 25 | GPIO26，复用功能0。 |
-| LCD RES | PIN 66 | GPIO8，复用功能0。 |
-| LCD BLK | PIN 62 | PWM0，复用功能5，背光调光。 |
-| 灯带VCC / GND | 符合灯带规格的电源 / GND | 240颗灯珠请勿依赖开发板3.3V输出供电，需独立电源并共地。 |
-| 灯带DIN | PIN 67 | SPI0_MOSI，复用功能1。 |
-| AHT20 VCC / GND | 3.3 V / GND | 与开发板共地。 |
-| AHT20 SCL | PIN 57 | 复用功能4（GPIO18），软件模拟I2C。 |
-| AHT20 SDA | PIN 58 | 复用功能4（GPIO19），软件模拟I2C。 |
-| 光敏模块AO | ADC0 | 模拟输出，量程默认1/2分压（最大3.2V）。 |
-| HC-SR501 VCC / GND | 5 V / GND | 按模块规格供电，OUT为3.3V电平。 |
-| HC-SR501 OUT | PIN 22 | 复用功能0（GPIO1），输入采集。 |
-| 效果按键 | PIN 50 / GND | 复用功能0（GPIO37），内部上拉，下降沿中断。 |
+| LCD VCC/GND      | 3.3 V/GND  | 与开发板共地                              |
+| LCD SDA（MOSI）  | PIN 63     | SPI1_MOSI，复用功能1                      |
+| LCD SCL（SCLK）  | PIN 49     | SPI1_SCLK，复用功能1                      |
+| LCD CS           | PIN 64     | SPI1_SSn0，复用功能1，硬件片选            |
+| LCD DC           | PIN 25     | GPIO26，复用功能0                         |
+| LCD RES          | PIN 66     | GPIO8，复用功能0                          |
+| LCD BLK          | PIN 62     | PWM0，复用功能5，背光调光                 |
+| 灯带VCC/GND      | 5 V/GND    | 240颗灯珠接开发板5 V引脚                  |
+| 灯带DIN          | PIN 67     | SPI0_MOSI，复用功能1                      |
+| AHT20 VCC/GND    | 3.3 V/GND  | 与开发板共地                              |
+| AHT20 SCL        | PIN 57     | 复用功能4（GPIO18），软件模拟I2C          |
+| AHT20 SDA        | PIN 58     | 复用功能4（GPIO19），软件模拟I2C          |
+| 光敏模块AO       | ADC0       | 模拟输出，量程默认1/2分压，最大3.2 V      |
+| HC-SR501 VCC/GND | 5 V/GND    | 按模块规格供电，OUT为3.3 V电平            |
+| HC-SR501 OUT     | PIN 22     | 复用功能0（GPIO1），输入采集              |
+| 效果按键         | PIN 50     | 复用功能0（GPIO37），内部上拉，下降沿中断 |
 
 1. 按上表连接各外设，确保所有部分共地。
 2. LCD使用SPI1，灯带使用SPI0。SPI0初始化会将PIN 66复用为SPI0_SSn0，抢占LCD复位脚；LCD驱动在每次发送前校验并恢复PIN 66的GPIO复用，请勿移除该防护逻辑。
@@ -126,7 +127,7 @@ SUCCESS: Unirtos project built successfully!
 
 #### 验证项目
 
-1. 开发板开机后，使用EPAT从上电开始抓取日志，配置方法参考[日志调试教程](https://www.quectel.com.cn/unirtos/docs?docs_page=快速上手/日志调试/日志调试.html)，按`[tree]`过滤日志。
+1. 开发板开机后，使用EPAT从上电开始抓取日志，配置方法参考[日志调试教程](https://www.quectel.com.cn/unirtos/docs?docs_page=快速上手/日志调试/日志调试.html)，搜索`[tree]`过滤日志。
 2. 屏幕应显示Christmas标题、左侧圣诞树与动态下雪动画，右侧Temp/Hum/Light三行数据；温湿度每3秒刷新。
 3. 遮挡/照射光敏模块，观察`[tree] light`电压日志变化；电压高于1700 mV或走近HC-SR501感应区时，灯带点亮且屏幕显示`Light: on`，反之熄灭显示`Light: off`。
 4. 使用按键验证效果切换，切换时日志输出`effect -> 名称`。
@@ -150,6 +151,16 @@ SUCCESS: Unirtos project built successfully!
 ```
 
 屏幕不显示时，优先检查供电、共地、PIN 66复位脚复用是否被恢复（日志有`RST pin ... restore`告警属自动修复）。灯带不亮时，检查独立供电、共地、DIN方向和PIN 67接线。温湿度显示`--`时，检查AHT20接线与软件I2C引脚配置。
+
+## 效果演示
+
+### LCD显示
+
+<img src="./media/lcd.jpg" style="zoom: 33%;" />
+
+### 灯光效果
+
+
 
 ## 社区与支持
 

@@ -1,10 +1,12 @@
 /*
- * 应用联动逻辑：通过 event_manager 订阅光敏/人体事件，
- * 与传感器模块完全解耦——传感器只发事件，本模块决定灯带开关。
+ * Application logic: subscribes to light/PIR events via event_manager,
+ * fully decoupled from the sensor modules -- sensors only publish events,
+ * this module decides whether the LED strip is on.
  *
- * 规则：光敏电压 > STRIP_LIGHT_ON_MV（亮环境）或感应到人 → 开灯带；
- *       两者都不满足 → 关灯带。
- * 回调在传感器任务上下文执行，仅置状态+调 ws2812_set_on（轻量）。
+ * Rule: light voltage > STRIP_LIGHT_ON_MV (bright environment) or a person
+ *       detected -> strip on; neither condition met -> strip off.
+ * Callbacks run in the sensor task context and only set state + call
+ * ws2812_set_on (lightweight).
  */
 #include "app_logic.h"
 
@@ -17,27 +19,27 @@
 #define QOS_LOG_TAG LOG_TAG_DEMO
 
 #ifndef STRIP_LIGHT_ON_MV
-#define STRIP_LIGHT_ON_MV 1700 /* 光敏电压阈值：高于此值视为亮环境 */
+#define STRIP_LIGHT_ON_MV 1700 /* Light voltage threshold: above this counts as a bright environment */
 #endif
 #ifndef STRIP_DIM_MV
-#define STRIP_DIM_MV 1500 /* 亮度映射下限电压 */
+#define STRIP_DIM_MV 1500 /* Lower voltage bound of the brightness mapping */
 #endif
 #ifndef STRIP_FULL_MV
-#define STRIP_FULL_MV 2000 /* 亮度映射上限电压 */
+#define STRIP_FULL_MV 2000 /* Upper voltage bound of the brightness mapping */
 #endif
 #ifndef STRIP_DIM_BRIGHTNESS
-#define STRIP_DIM_BRIGHTNESS 80 /* 下限电压对应亮度 */
+#define STRIP_DIM_BRIGHTNESS 80 /* Brightness at the lower voltage bound */
 #endif
 #ifndef STRIP_FULL_BRIGHTNESS
-#define STRIP_FULL_BRIGHTNESS 255 /* 上限电压对应亮度（WS2812 上限 255） */
+#define STRIP_FULL_BRIGHTNESS 255 /* Brightness at the upper voltage bound (WS2812 max is 255) */
 #endif
 
-static bool s_bright = false;   /* 最近一次光敏判定：亮 */
-static bool s_person = false;   /* 最近一次人体状态 */
-static bool s_have_light = false; /* 是否已收到过光敏事件 */
+static bool s_bright = false;   /* Latest light verdict: bright */
+static bool s_person = false;   /* Latest PIR state */
+static bool s_have_light = false; /* Whether any light event has been received */
 
 /**
- * @brief 按最新光敏/人体状态刷新灯带开关（状态变化才动作）。
+ * @brief Refresh the strip on/off state from the latest light/PIR state (act only on change).
  */
 static void app_logic_refresh(void)
 {
@@ -51,10 +53,10 @@ static void app_logic_refresh(void)
 }
 
 /**
- * @brief 光敏事件回调：更新亮暗判定并刷新灯带。
+ * @brief Light event callback: update the bright/dark verdict and refresh the strip.
  *
- * @param id 事件 ID。
- * @param data event_light_level_t 指针。
+ * @param id Event ID.
+ * @param data Pointer to event_light_level_t.
  */
 static void on_light(event_id_e id, const void *data)
 {
@@ -67,7 +69,7 @@ static void on_light(event_id_e id, const void *data)
 
         s_have_light = true;
         s_bright = (mv > STRIP_LIGHT_ON_MV);
-        /* 电压 [DIM_MV, FULL_MV] 线性映射亮度 [DIM, FULL]，两端截断 */
+        /* Map voltage [DIM_MV, FULL_MV] linearly to brightness [DIM, FULL], clamped at both ends */
         if (mv <= STRIP_DIM_MV) {
             brightness = STRIP_DIM_BRIGHTNESS;
         } else if (mv >= STRIP_FULL_MV) {
@@ -88,10 +90,10 @@ static void on_light(event_id_e id, const void *data)
 }
 
 /**
- * @brief 人体事件回调：更新人体状态并刷新灯带。
+ * @brief PIR event callback: update the person state and refresh the strip.
  *
- * @param id 事件 ID。
- * @param data event_pir_state_t 指针。
+ * @param id Event ID.
+ * @param data Pointer to event_pir_state_t.
  */
 static void on_pir(event_id_e id, const void *data)
 {
@@ -105,9 +107,9 @@ static void on_pir(event_id_e id, const void *data)
 }
 
 /**
- * @brief 初始化联动逻辑：订阅光敏/人体事件（回调驱动灯带开关）。
+ * @brief Initialize the app logic: subscribe to light/PIR events (callbacks drive the strip).
  *
- * 由 boot 任务在传感器任务启动前调用。
+ * Called by the boot task before the sensor tasks start.
  */
 void app_logic_init(void)
 {

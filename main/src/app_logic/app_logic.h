@@ -2,10 +2,10 @@
 #define APP_LOGIC_H
 
 /**
- * @brief 初始化应用联动逻辑：订阅光敏/人体事件，驱动灯带开关。
+ * @brief Initialize the application logic: subscribe to light/PIR events to drive the strip.
  *
- * 规则：光敏电压 > STRIP_LIGHT_ON_MV 或感应到人 → 灯带开；否则关。
- * 由 boot 任务在 event_manager 与各传感器任务启动前调用。
+ * Rule: light voltage > STRIP_LIGHT_ON_MV or a person detected -> strip on; otherwise off.
+ * Called by the boot task before event_manager consumers and the sensor tasks start.
  */
 void app_logic_init(void);
 

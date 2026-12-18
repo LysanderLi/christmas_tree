@@ -2,148 +2,151 @@
 #define CONFIG_H
 
 /* =====================================================================
- * ST7789 LCD 硬件配置（1.54 寸 240x240，EG800ZCN_LA）
+ * ST7789 LCD hardware configuration (1.54-inch 240x240, EG800ZCN_LA)
  *
- * 本文件集中管理 LCD 模块的全部硬件相关宏；lcd.h 中带有 #ifndef
- * 兜底默认值，此处的定义优先生效。改接线/换屏只需改本文件。
+ * This file centralizes all hardware-related macros of the LCD module;
+ * lcd.h provides #ifndef fallback defaults, and definitions here take
+ * precedence. Rewiring or swapping the panel only requires editing this file.
  * ===================================================================== */
 
-/* ---------------- 物理引脚号 ----------------
- * 模块物理引脚编号（非 GPIO 编号），传给 qosa_pin_set_func()。
- * 改动后需与下方 *_PIN_FUNC 功能号配套修改。 */
-#define LCD_MOSI_PIN 63 /* SPI 数据输出（主机->屏幕），接屏幕 SDA/SDI */
-#define LCD_SCLK_PIN 49 /* SPI 时钟，接屏幕 SCL/SCK */
-#define LCD_CS_PIN   64 /* 片选，硬件 SPI1_CS 自动控制，低有效，接屏幕 CS */
-#define LCD_DC_PIN   25 /* 数据/命令选择：低=命令字节，高=参数或像素，接屏幕 DC/RS */
-#define LCD_RST_PIN  66 /* 硬件复位，低有效，接屏幕 RES/RST */
-#define LCD_BL_PIN   62 /* 背光，PWM 输出调亮度，接屏幕 BLK/BL */
+/* ---------------- Physical pin numbers ----------------
+ * Module physical pin numbers (not GPIO numbers), passed to qosa_pin_set_func().
+ * When changed, update the matching *_PIN_FUNC function numbers below. */
+#define LCD_MOSI_PIN 63 /* SPI data out (master -> panel), wire to panel SDA/SDI */
+#define LCD_SCLK_PIN 49 /* SPI clock, wire to panel SCL/SCK */
+#define LCD_CS_PIN   64 /* Chip select, driven automatically by hardware SPI1_CS, active low, wire to panel CS */
+#define LCD_DC_PIN   25 /* Data/command select: low = command byte, high = parameter or pixel, wire to panel DC/RS */
+#define LCD_RST_PIN  66 /* Hardware reset, active low, wire to panel RES/RST */
+#define LCD_BL_PIN   62 /* Backlight, PWM output for brightness, wire to panel BLK/BL */
 
-/* ---------------- 引脚复用功能号 ----------------
- * qosa_pin_set_func() 的 func 参数：0=GPIO，1=SPI1，5=PWM0。
- * 功能号必须与引脚号在芯片引脚复用表中对应，否则外设无输出。 */
-#define LCD_MOSI_PIN_FUNC 1 /* 引脚 63 复用为 SPI1_MOSI */
-#define LCD_SCLK_PIN_FUNC 1 /* 引脚 49 复用为 SPI1_SCLK */
-#define LCD_CS_PIN_FUNC   1 /* 引脚 64 复用为 SPI1_CS（硬件片选，随每次 spi_write 自动拉低/拉高） */
-#define LCD_DC_PIN_FUNC   0 /* 引脚 23 复用为 GPIO */
-#define LCD_RST_PIN_FUNC  0 /* 引脚 66 复用为 GPIO */
-#define LCD_BL_PIN_FUNC   5 /* 引脚 62 复用为 PWM0 */
+/* ---------------- Pin mux function numbers ----------------
+ * func argument of qosa_pin_set_func(): 0=GPIO, 1=SPI1, 5=PWM0.
+ * The function number must match the pin in the chip pin-mux table,
+ * otherwise the peripheral produces no output. */
+#define LCD_MOSI_PIN_FUNC 1 /* Pin 63 muxed as SPI1_MOSI */
+#define LCD_SCLK_PIN_FUNC 1 /* Pin 49 muxed as SPI1_SCLK */
+#define LCD_CS_PIN_FUNC   1 /* Pin 64 muxed as SPI1_CS (hardware chip select, auto low/high around each spi_write) */
+#define LCD_DC_PIN_FUNC   0 /* Pin 23 muxed as GPIO */
+#define LCD_RST_PIN_FUNC  0 /* Pin 66 muxed as GPIO */
+#define LCD_BL_PIN_FUNC   5 /* Pin 62 muxed as PWM0 */
 
-/* 背光使用的 PWM 通道号，须与 LCD_BL_PIN_FUNC 选定的 PWM 外设一致 */
+/* Backlight PWM channel number; must match the PWM peripheral selected by LCD_BL_PIN_FUNC */
 #define LCD_BL_PWM_SEL 0
 
-/* ---------------- SPI 与复位时序 ---------------- */
-#define LCD_SPI_PORT          QOSA_SPI_PORT1     /* SPI 控制器端口，须与 MOSI/SCLK 复用功能匹配 */
-#define LCD_SPI_CLK           QOSA_SPI_CLK_26MHZ /* SPI 时钟频率；提高可加快刷屏，过高会导致花屏/丢数据 */
-#define LCD_RESET_LOW_MS      20                 /* 复位低电平保持时长(ms)，过短复位不彻底 */
-#define LCD_RESET_RECOVERY_MS 120                /* 复位释放后等待时长(ms)，过短寄存器写入可能失败 */
+/* ---------------- SPI and reset timing ---------------- */
+#define LCD_SPI_PORT          QOSA_SPI_PORT1     /* SPI controller port; must match the MOSI/SCLK pin mux functions */
+#define LCD_SPI_CLK           QOSA_SPI_CLK_26MHZ /* SPI clock rate; higher speeds up refresh, too high causes artifacts/data loss */
+#define LCD_RESET_LOW_MS      20                 /* Reset low hold time (ms); too short leaves reset incomplete */
+#define LCD_RESET_RECOVERY_MS 120                /* Wait after reset release (ms); too short may fail register writes */
 
-/* ---------------- 屏幕几何 ----------------
- * 逻辑分辨率与 GRAM 映射。画面偏移/镜像/缺边时调整这组宏。 */
-#define LCD_WIDTH    240  /* 逻辑宽度（像素），决定边界检查与 lcd_clear 范围 */
-#define LCD_HEIGHT   240  /* 逻辑高度（像素） */
-#define LCD_MADCTL   0x00 /* 0x36 扫描方向：bit7 MY 行镜像 / bit6 MX 列镜像 / bit5 MV 行列交换。
-                           * 0x00 竖屏原生方向；0x60(MV|MX) 横屏；0xC0(MY|MX) 旋转180度。
-                           * 换方向后如宽高不同需同步交换 LCD_WIDTH/HEIGHT。 */
-#define LCD_X_OFFSET 0    /* 列起始偏移：写入 GRAM 时列坐标整体加此值。
-                           * 部分 240x240 屏 GRAM 为 240x320，需偏移补齐（常见 0 或 80）。
-                           * 现象：画面左右缺一条/多一条时调整。 */
-#define LCD_Y_OFFSET 0    /* 行起始偏移：同上，作用于行坐标。画面上下缺边时调整。 */
+/* ---------------- Panel geometry ----------------
+ * Logical resolution and GRAM mapping. Adjust these macros when the image
+ * is shifted/mirrored or edges are missing. */
+#define LCD_WIDTH    240  /* Logical width (pixels); bounds checks and lcd_clear range */
+#define LCD_HEIGHT   240  /* Logical height (pixels) */
+#define LCD_MADCTL   0x00 /* 0x36 scan direction: bit7 MY row mirror / bit6 MX column mirror / bit5 MV row-column swap.
+                           * 0x00 native portrait; 0x60 (MV|MX) landscape; 0xC0 (MY|MX) rotated 180 degrees.
+                           * If width/height differ after rotation, swap LCD_WIDTH/HEIGHT accordingly. */
+#define LCD_X_OFFSET 0    /* Column start offset: added to all column coordinates when writing GRAM.
+                           * Some 240x240 panels have 240x320 GRAM and need an offset (commonly 0 or 80).
+                           * Adjust when a strip is missing/extra on the left or right edge. */
+#define LCD_Y_OFFSET 0    /* Row start offset: same as above, applied to row coordinates. Adjust for missing top/bottom edges. */
 
-/* ---------------- 背光 PWM ----------------
- * PWM 频率 = 时钟源 / (分频+1) / 周期。
- * 默认 26MHz/(25+1)/1000 = 1kHz：高于可闻频段下限附近且无可见闪烁。
- * 占空比 = lcd_set_backlight(percent) * LCD_BL_PWM_PERIOD / 100。 */
-#define LCD_BL_PWM_CLK_SRC QOSA_FCLK_SEL_26M /* PWM 计数时钟源 */
-#define LCD_BL_PWM_PSC     25                /* 分频系数：实际分频为 PSC+1 */
-#define LCD_BL_PWM_PERIOD  1000              /* 一个 PWM 周期的计数值，同时是亮度换算基数 */
+/* ---------------- Backlight PWM ----------------
+ * PWM frequency = clock source / (prescaler+1) / period.
+ * Default 26MHz/(25+1)/1000 = 1kHz: near the lower audible band with no visible flicker.
+ * Duty = lcd_set_backlight(percent) * LCD_BL_PWM_PERIOD / 100. */
+#define LCD_BL_PWM_CLK_SRC QOSA_FCLK_SEL_26M /* PWM counter clock source */
+#define LCD_BL_PWM_PSC     25                /* Prescaler: actual division is PSC+1 */
+#define LCD_BL_PWM_PERIOD  1000              /* Counts per PWM period; also the base for brightness conversion */
 
 /* =====================================================================
- * AHT20 温湿度传感器（软件模拟 I2C）
+ * AHT20 temperature/humidity sensor (software bit-bang I2C)
  * ===================================================================== */
-#define AHT20_BB_SCL_PIN      57 /* CAM_I2C_SCL 引脚，接 AHT20 SCL */
-#define AHT20_BB_SDA_PIN      58 /* CAM_I2C_SDA 引脚，接 AHT20 SDA */
-#define AHT20_BB_SCL_PIN_FUNC 4  /* 引脚 57 功能4 = GPIO18（软件 I2C 用 GPIO） */
-#define AHT20_BB_SDA_PIN_FUNC 4  /* 引脚 58 功能4 = GPIO19 */
+#define AHT20_BB_SCL_PIN      57 /* CAM_I2C_SCL pin, wire to AHT20 SCL */
+#define AHT20_BB_SDA_PIN      58 /* CAM_I2C_SDA pin, wire to AHT20 SDA */
+#define AHT20_BB_SCL_PIN_FUNC 4  /* Pin 57 func 4 = GPIO18 (software I2C uses GPIO) */
+#define AHT20_BB_SDA_PIN_FUNC 4  /* Pin 58 func 4 = GPIO19 */
 
-/* 软件 I2C 半周期空循环数：越大速率越慢越稳 */
+/* Software I2C half-period busy-loop count: larger = slower and more robust */
 #define AHT20_BB_HALF_DELAY_LOOPS  50U
-/* SCL 释放后等待变高（时钟拉伸）的最大轮询次数，超时放弃避免死等 */
+/* Max polls waiting for SCL to go high after release (clock stretching); give up on timeout to avoid hanging */
 #define AHT20_BB_SCL_TIMEOUT_LOOPS 1000U
 
 /* =====================================================================
- * 光敏模块（ADC 采集）
+ * Light sensor module (ADC sampling)
  * ===================================================================== */
-#define LIGHT_ADC_CHANNEL QOSA_ADC0_CHANNEL /* 光敏输出接 ADC0 */
-/* ADC 量程：LEVEL_0 无分压最大1.6V；LEVEL_1 1/2分压最大3.2V；
- * LEVEL_2 1/4分压最大3.3V。光敏分压输出若超1.6V需调高量程 */
+#define LIGHT_ADC_CHANNEL QOSA_ADC0_CHANNEL /* Light sensor output wired to ADC0 */
+/* ADC range: LEVEL_0 no divider, max 1.6V; LEVEL_1 1/2 divider, max 3.2V;
+ * LEVEL_2 1/4 divider, max 3.3V. Raise the range if the sensor output exceeds 1.6V */
 #define LIGHT_ADC_SCALE   QOSA_ADC_SCALE_LEVEL_1
 
-/* 电压采集/打印周期(ms)：越小刷新越快，日志量越大 */
+/* Voltage sampling/logging period (ms): smaller = faster refresh, more logs */
 #define LIGHT_PERIOD_MS   2000U
 
 /* =====================================================================
- * HC-SR501 人体红外感应（OUT 高=有人）
+ * HC-SR501 PIR motion sensor (OUT high = person present)
  * ===================================================================== */
-#define PIR_OUT_PIN      22 /* MAIN_CTS 引脚，接 HC-SR501 OUT */
-#define PIR_OUT_PIN_FUNC 0  /* 引脚 22 功能0 = GPIO1（输入采集） */
+#define PIR_OUT_PIN      22 /* MAIN_CTS pin, wire to HC-SR501 OUT */
+#define PIR_OUT_PIN_FUNC 0  /* Pin 22 func 0 = GPIO1 (input sampling) */
 
-/* 电平采集周期(ms)：HC-SR501 输出保持秒级*/
+/* Level sampling period (ms): HC-SR501 output holds for seconds */
 #define PIR_PERIOD_MS    200U
 
 /* =====================================================================
- * 任务数据日志开关（1=开 0=关；仅控制 I/W/D 级数据日志，E 级错误不受控）
+ * Per-task data log switches (1=on 0=off; only gate I/W/D data logs, E-level errors always log)
  * ===================================================================== */
-#define LOG_AHT20_ENABLE 0 /* 温湿度采集数据日志 */
-#define LOG_LIGHT_ENABLE 0 /* 光敏电压数据日志 */
-#define LOG_LCD_ENABLE   0 /* LCD 初始化/写数据日志 */
-#define LOG_PIR_ENABLE   1 /* 人体感应状态日志 */
-#define LOG_WS2812_ENABLE 1 /* 灯带开关/状态日志 */
+#define LOG_AHT20_ENABLE 0 /* Temperature/humidity sample data logs */
+#define LOG_LIGHT_ENABLE 1 /* Light sensor voltage data logs */
+#define LOG_LCD_ENABLE   0 /* LCD init/write data logs */
+#define LOG_PIR_ENABLE   0 /* PIR state logs */
+#define LOG_WS2812_ENABLE 0 /* LED strip on/off and state logs */
 
 /* =====================================================================
- * WS2812 灯带（240 灯，SPI0 4bit 编码）
+ * WS2812 LED strip (240 LEDs, SPI0 4-bit encoding)
  * ===================================================================== */
-#define WS2812_LED_COUNT   120U  /* 灯带灯数 */
-#define WS2812_DATA_PIN    67    /* I2C_SCL 引脚，接灯带 DIN */
-#define WS2812_DATA_FUNC   1     /* 引脚 67 功能1 = SPI0_MOSI */
+#define WS2812_LED_COUNT   240U  /* Number of LEDs on the strip */
+#define WS2812_DATA_PIN    67    /* I2C_SCL pin, wire to strip DIN */
+#define WS2812_DATA_FUNC   1     /* Pin 67 func 1 = SPI0_MOSI */
 #define WS2812_SPI_PORT    QOSA_SPI_PORT0
-#define WS2812_SPI_CLK     QOSA_SPI_CLK_3_25MHZ /* 4bit编码时序基准，勿随意改 */
+#define WS2812_SPI_CLK     QOSA_SPI_CLK_3_25MHZ /* Timing base for 4-bit encoding; do not change casually */
 
-/* 效果速度控制 */
-#define WS2812_FRAME_MS    16U   /* 渲染帧间隔(ms)：约60fps，越小越流畅 */
-#define WS2812_HUE_STEP_X256 128U /* 每帧色相推进量x256(8.8定点)：128=0.5色相/帧，平移速度 */
-#define WS2812_HUE_SPREAD  256U  /* 灯带覆盖色相范围：256=整圈彩虹，越小色带越宽 */
-#define WS2812_BRIGHTNESS  80U   /* 全局亮度 0~255 */
+/* Effect speed controls */
+#define WS2812_FRAME_MS    16U   /* Render frame interval (ms): ~60fps, smaller = smoother */
+#define WS2812_HUE_STEP_X256 128U /* Hue advance per frame x256 (8.8 fixed point): 128 = 0.5 hue/frame, scroll speed */
+#define WS2812_HUE_SPREAD  256U  /* Hue range covered by the strip: 256 = full rainbow, smaller = wider color bands */
+#define WS2812_BRIGHTNESS  10U   /* Global brightness 0~255 */
 
-/* 跑马灯：每点亮一颗灯的间隔(ms)，越小越快 */
+/* Chase: interval (ms) per LED lit, smaller = faster */
 #define WS2812_CHASE_STEP_MS   20U
-/* 闪烁：半周期(ms)，亮/灭各此时长 */
+/* Blink: half period (ms), lit and dark each last this long */
 #define WS2812_BLINK_PERIOD_MS 500U
-/* 效果切换按键：引脚号 + 复用功能（50 功能0 = GPIO37，按下接地） */
+/* Effect-switch key: pin number + mux function (50 func 0 = GPIO37, press connects to ground) */
 #define WS2812_KEY_PIN      50
 #define WS2812_KEY_PIN_FUNC 0
 
-/* 灯带灭->亮时自动切换下一效果：1=开 0=关（保持上次效果） */
+/* Auto-advance to next effect on strip off->on: 1=on 0=off (keep last effect) */
 #define WS2812_CYCLE_ON_POWER 1
 
-/* 呼吸灯：一个亮灭周期(ms) */
+/* Breathing: one full bright/dark cycle (ms) */
 #define WS2812_BREATH_PERIOD_MS 3000U
-/* 彗星：尾长(颗) / 每步间隔(ms) */
+/* Comet: tail length (LEDs) / step interval (ms) */
 #define WS2812_COMET_TAIL     20U
 #define WS2812_COMET_STEP_MS  25U
-/* 圣诞红绿白：每段灯数 / 每滚动一颗的间隔(ms) */
+/* Christmas red/green/white: LEDs per segment / scroll interval per LED (ms) */
 #define WS2812_CANDY_SEG      8U
 #define WS2812_CANDY_STEP_MS  60U
 
 /* =====================================================================
- * 应用联动（app_logic）
+ * Application logic (app_logic)
  * ===================================================================== */
-/* 灯带点亮条件：光敏电压 > 此阈值(mV) 或 感应到人；否则熄灭 */
+/* Strip turns on when light voltage > this threshold (mV) or a person is detected; otherwise off */
 #define STRIP_LIGHT_ON_MV 1500
 
-/* 亮度随光敏电压线性映射：1500mV->80，2000mV->255，两端截断 */
-#define STRIP_DIM_MV          1500
+/* Brightness maps linearly from light voltage: 1000mV->10, 2000mV->255, clamped at both ends */
+#define STRIP_DIM_MV          1000
 #define STRIP_FULL_MV         2000
-#define STRIP_DIM_BRIGHTNESS  80
+#define STRIP_DIM_BRIGHTNESS  10
 #define STRIP_FULL_BRIGHTNESS 255
 
 #endif /* CONFIG_H */

@@ -22,16 +22,16 @@
 #define QOS_LOG_TAG LOG_TAG_DEMO
 
 /* ============================================================
- * 雪花动画可调参数（集中在此，便于修改）
+ * Snow animation tunables (centralized here for easy tweaking)
  * ============================================================ */
-#define SNOW_FRAME_MS       150U  /* 帧生成间隔(ms)：越小动画越快 */
-#define SNOW_MAX_FLAKES     90U   /* 小雪点最大同屏数量 */
-#define SNOW_STEP_PX        1U    /* 小雪点每帧下落像素数 */
-#define SNOW_SPAWN_PCT      45U   /* 每帧生成新小雪点的概率(%) */
-#define BIG_FLAKE_MAX       4U    /* 大雪花(9x9)最大同屏数量 */
-#define BIG_FLAKE_SPAWN_PCT 10U   /* 每帧生成新大雪花的概率(%) */
-#define SNOW_SPAWN_TRIES    1U    /* 生成时防重叠的随机重试次数 */
-#define SNOW_GAP_PX         2U    /* 雪之间的最小间隙(px) */
+#define SNOW_FRAME_MS       150U  /* Frame interval (ms): smaller = faster animation */
+#define SNOW_MAX_FLAKES     90U   /* Max small snow dots on screen at once */
+#define SNOW_STEP_PX        1U    /* Small snow dot fall distance per frame (px) */
+#define SNOW_SPAWN_PCT      45U   /* Chance (%) to spawn a new small dot per frame */
+#define BIG_FLAKE_MAX       4U    /* Max big flakes (9x9) on screen at once */
+#define BIG_FLAKE_SPAWN_PCT 10U   /* Chance (%) to spawn a new big flake per frame */
+#define SNOW_SPAWN_TRIES    1U    /* Random retries to avoid overlap when spawning */
+#define SNOW_GAP_PX         2U    /* Minimum gap between snow elements (px) */
 
 static qosa_gpio_num_e s_gpio_dc;
 static qosa_gpio_num_e s_gpio_rst;
@@ -39,21 +39,22 @@ static bool s_lcd_ready = false;
 static bool s_bl_ready = false;
 static bool s_display_on = false;
 static uint8_t s_tx_buf[LCD_TX_BUF_SIZE];
-/* 字符展开缓冲放静态区，避免占用任务栈（与 s_tx_buf 一样非线程安全，
- * 约定 LCD 绘制只在一个任务里进行） */
-static uint16_t s_char_buf[FONT_MAX_WIDTH * 32]; /* 最大字模：32宽x32高标题 */
+/* Glyph expansion buffer lives in static storage to keep it off the task stack
+ * (like s_tx_buf it is not thread-safe; LCD drawing is confined to one task) */
+static uint16_t s_char_buf[FONT_MAX_WIDTH * 32]; /* Largest glyph: 32x32 title */
 
 /**
- * @brief 通过 SPI 轮询方式发送一段原始字节。
+ * @brief Send a block of raw bytes over SPI in polling mode.
  *
- * @param data 待发送数据首地址，不可为空。
- * @param len 待发送字节数。
- * @return true 表示发送成功，false 表示 SPI 写入失败（已打印错误日志）。
+ * @param data Start of the data to send, must not be NULL.
+ * @param len Number of bytes to send.
+ * @return true on success, false on SPI write failure (error logged).
  */
-/* 发送前确认 RST 引脚(66)仍为 GPIO 复用。
- * 已确认根因：qosa_spi_init(SPI0)（灯带）会把 66 号复用为 SPI0_SSn0，
- * 抢走 LCD RST 的 GPIO8 功能使面板处于复位态而黑屏。
- * SPI0/SPI1 控制器本身独立，无需重申时钟/帧格式，只校验并恢复引脚复用。 */
+/* Before sending, verify the RST pin (66) is still muxed as GPIO.
+ * Confirmed root cause: qosa_spi_init(SPI0) (LED strip) remuxes pin 66 to
+ * SPI0_SSn0, stealing the LCD RST GPIO8 function and holding the panel in
+ * reset (black screen). The SPI0/SPI1 controllers are independent, so there
+ * is no need to reapply clock/frame format -- only verify and restore the pin mux. */
 static void lcd_ensure_rst_pinmux(void)
 {
     qosa_uint8_t func = 0xFF;
@@ -63,17 +64,17 @@ static void lcd_ensure_rst_pinmux(void)
         QLOGW("[tree] lcd: RST pin %d remuxed to %d, restore %d",
               LCD_RST_PIN, (int)func, LCD_RST_PIN_FUNC);
         (void)qosa_pin_set_func(LCD_RST_PIN, LCD_RST_PIN_FUNC);
-        /* 复用恢复后确保 RST 输出高（非复位态） */
+        /* After restoring the mux, ensure RST drives high (out of reset) */
         (void)qosa_gpio_set_level(s_gpio_rst, QOSA_GPIO_LEVEL_HIGH);
     }
 }
 
 /**
- * @brief 通过 SPI 发送一段字节，发送前校验并恢复 RST 引脚 GPIO 复用。
+ * @brief Send bytes over SPI, verifying and restoring the RST pin GPIO mux first.
  *
- * @param data 待发送数据首地址。
- * @param len 字节数。
- * @return true 表示发送成功，false 表示 SPI 写入失败（已打印错误日志）。
+ * @param data Start of the data to send.
+ * @param len Number of bytes.
+ * @return true on success, false on SPI write failure (error logged).
  */
 static bool lcd_spi_send(const uint8_t *data, uint32_t len)
 {
@@ -86,16 +87,17 @@ static bool lcd_spi_send(const uint8_t *data, uint32_t len)
 }
 
 /**
- * @brief 向 ST7789 发送一条命令及其参数字节（硬件 CS）。
+ * @brief Send one command plus its parameter bytes to the ST7789 (hardware CS).
  *
- * 时序：DC 低发命令字节 -> DC 拉高发参数字节。
- * CS 由 SPI1 硬件 NSS 在每次 qosa_spi_write() 期间自动拉低、结束自动拉高；
- * ST7789 在 CS 上升沿锁存字节，DC 电平在两次写入之间切换即可。
+ * Timing: DC low for the command byte -> DC high for parameter bytes.
+ * CS is driven automatically by SPI1 hardware NSS: low during each
+ * qosa_spi_write(), high afterwards. The ST7789 latches bytes on the CS
+ * rising edge, so toggling DC between the two writes is sufficient.
  *
- * @param cmd 命令字节（如 0x2A 列地址设置）。
- * @param data 参数字节首地址，无参数时可为空。
- * @param len 参数字节数，0 表示只发命令。
- * @return true 表示命令与参数全部发送成功，false 表示任一 SPI 写入失败。
+ * @param cmd Command byte (e.g. 0x2A column address set).
+ * @param data Start of parameter bytes, may be NULL when there are none.
+ * @param len Number of parameter bytes; 0 sends only the command.
+ * @return true when command and parameters were all sent, false on any SPI write failure.
  */
 static bool st7789_write(uint8_t cmd, const uint8_t *data, uint32_t len)
 {
@@ -111,17 +113,17 @@ static bool st7789_write(uint8_t cmd, const uint8_t *data, uint32_t len)
 }
 
 /**
- * @brief 设置绘图窗口并发送 RAMWR(0x2C)，进入像素接收状态。
+ * @brief Set the drawing window and send RAMWR (0x2C) to enter pixel-receive mode.
  *
- * 坐标会叠加 config.h 中的 LCD_X_OFFSET / LCD_Y_OFFSET 面板偏移。
- * 成功返回时 DC 保持高，可直接连续发送像素字节（CS 由硬件按次自动控制）；
- * 发送完毕后调用 st7789_end_pixels() 结束本次传输。
+ * Coordinates are offset by LCD_X_OFFSET / LCD_Y_OFFSET from config.h.
+ * On success DC stays high so pixel bytes can be streamed directly (CS is
+ * controlled per write by hardware); call st7789_end_pixels() when done.
  *
- * @param x0 窗口起始列（屏幕逻辑坐标，含端点）。
- * @param y0 窗口起始行（屏幕逻辑坐标，含端点）。
- * @param x1 窗口结束列（含端点）。
- * @param y1 窗口结束行（含端点）。
- * @return true 表示窗口设置成功、可发送像素；false 表示命令发送失败。
+ * @param x0 Window start column (logical screen coordinates, inclusive).
+ * @param y0 Window start row (logical screen coordinates, inclusive).
+ * @param x1 Window end column (inclusive).
+ * @param y1 Window end row (inclusive).
+ * @return true when the window is set and pixels may be sent; false on command failure.
  */
 static bool st7789_begin_pixels(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1)
 {
@@ -145,24 +147,25 @@ static bool st7789_begin_pixels(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t 
 }
 
 /**
- * @brief 结束像素传输。
+ * @brief End a pixel transfer.
  *
- * 硬件 NSS 模式下 CS 已随最后一次 spi_write 自动拉高，
- * 保留此函数与 st7789_begin_pixels() 成对，便于将来切回软件 CS。
+ * With hardware NSS, CS already went high after the last spi_write.
+ * Kept to pair with st7789_begin_pixels() in case software CS returns later.
  */
 static void st7789_end_pixels(void)
 {
 }
 
 /**
- * @brief 执行 ST7789 硬件复位与寄存器初始化序列。
+ * @brief Perform the ST7789 hardware reset and register init sequence.
  *
- * 序列取自 Waveshare Arduino 示例（LCD_Driver.cpp）：
- * 复位 -> 扫描方向/像素格式 ->  porch/_gate/VCOM/电压/gamma 等寄存器
- * -> 反显开(0x21) -> 退出睡眠(0x11)。
- * 显示开(0x29)故意不在此发送，推迟到 lcd_display_on()，避免上电显示随机 GRAM。
+ * Sequence taken from the Waveshare Arduino example (LCD_Driver.cpp):
+ * reset -> scan direction/pixel format -> porch/gate/VCOM/voltage/gamma
+ * registers -> inversion on (0x21) -> sleep out (0x11).
+ * Display on (0x29) is deliberately deferred to lcd_display_on() to avoid
+ * showing random GRAM content at power-up.
  *
- * @return true 表示全部寄存器写入成功，false 表示任一写入失败。
+ * @return true when all register writes succeeded, false if any failed.
  */
 static bool st7789_init(void)
 {
@@ -185,7 +188,7 @@ static bool st7789_init(void)
     bool ok = true;
 
     QLOGI("[tree] lcd: panel reset + init sequence start");
-    qosa_task_sleep_ms(100); /* 复位前先留一段上电稳定时间 */
+    qosa_task_sleep_ms(100); /* Allow some power-on settling time before reset */
     qosa_gpio_set_level(s_gpio_rst, QOSA_GPIO_LEVEL_LOW);
     qosa_task_sleep_ms(LCD_RESET_LOW_MS);
     qosa_gpio_set_level(s_gpio_rst, QOSA_GPIO_LEVEL_HIGH);
@@ -205,23 +208,23 @@ static bool st7789_init(void)
     ok = ok && st7789_write(0xD6, d6, sizeof(d6));
     ok = ok && st7789_write(0xE0, e0, sizeof(e0));
     ok = ok && st7789_write(0xE1, e1, sizeof(e1));
-    ok = ok && st7789_write(0x21, QOSA_NULL, 0); /* 显示反色开（该面板需要） */
-    ok = ok && st7789_write(0x11, QOSA_NULL, 0); /* 退出睡眠 */
+    ok = ok && st7789_write(0x21, QOSA_NULL, 0); /* Display inversion on (required by this panel) */
+    ok = ok && st7789_write(0x11, QOSA_NULL, 0); /* Sleep out */
     if (!ok) {
         return false;
     }
-    /* 显示开(0x29)推迟到 lcd_display_on()，避免显示随机 GRAM 内容 */
+    /* Display on (0x29) deferred to lcd_display_on() to avoid showing random GRAM content */
     qosa_task_sleep_ms(120);
     QLOGI("[tree] lcd: panel init sequence done (madctl=0x%02x)", (unsigned int)LCD_MADCTL);
     return true;
 }
 
 /**
- * @brief 设置物理引脚的复用功能号。
+ * @brief Set the mux function number of a physical pin.
  *
- * @param pin 物理引脚号（见 config.h 中 LCD_*_PIN）。
- * @param func 功能号（0=GPIO，1=SPI1，5=PWM0 等，见 config.h 中 LCD_*_PIN_FUNC）。
- * @return true 表示设置成功，false 表示失败（已打印错误日志）。
+ * @param pin Physical pin number (see LCD_*_PIN in config.h).
+ * @param func Function number (0=GPIO, 1=SPI1, 5=PWM0, etc.; see LCD_*_PIN_FUNC in config.h).
+ * @return true on success, false on failure (error logged).
  */
 static bool lcd_set_pin_func(uint8_t pin, uint8_t func)
 {
@@ -233,15 +236,15 @@ static bool lcd_set_pin_func(uint8_t pin, uint8_t func)
 }
 
 /**
- * @brief 将物理引脚初始化为推挽输出 GPIO，并记录其 GPIO 编号。
+ * @brief Initialize a physical pin as push-pull output GPIO and record its GPIO number.
  *
- * 通过 qosa_get_pin_default_cfg() 把物理引脚号换算成 GPIO 编号，
- * 初始电平为高（RST 空闲态为高）。
+ * qosa_get_pin_default_cfg() maps the physical pin number to a GPIO number;
+ * the initial level is high (RST idles high).
  *
- * @param pin 物理引脚号。
- * @param gpio 输出参数，成功时写入对应的 GPIO 编号。
- * @param name 引脚名称字符串，仅用于错误日志（如 "CS"）。
- * @return true 表示查询与初始化均成功，false 表示任一步失败。
+ * @param pin Physical pin number.
+ * @param gpio Output parameter; receives the GPIO number on success.
+ * @param name Pin name string, used only in error logs (e.g. "CS").
+ * @return true when lookup and init both succeeded, false if either failed.
  */
 static bool lcd_output_gpio(uint8_t pin, qosa_gpio_num_e *gpio, const char *name)
 {
@@ -261,12 +264,12 @@ static bool lcd_output_gpio(uint8_t pin, qosa_gpio_num_e *gpio, const char *name
 }
 
 /**
- * @brief 初始化 LCD 使用的 SPI 控制器。
+ * @brief Initialize the SPI controller used by the LCD.
  *
- * 配置为：主机发送轮询模式、LCD_SPI_CLK 速率、CPOL0/CPHA0、硬件 NSS
- * （片选由 SPI1_CS 引脚随每次写入自动控制）。
+ * Configured as: master transmit polling mode, LCD_SPI_CLK rate, CPOL0/CPHA0,
+ * hardware NSS (chip select driven by the SPI1_CS pin around each write).
  *
- * @return true 表示 SPI 初始化与两项 ioctl 配置全部成功，false 表示任一步失败。
+ * @return true when SPI init and both ioctl configs succeeded, false if any failed.
  */
 static bool lcd_spi_init(void)
 {
@@ -294,12 +297,13 @@ static bool lcd_spi_init(void)
 }
 
 /**
- * @brief 配置背光 PWM 通道并保持熄灭。
+ * @brief Configure the backlight PWM channel and keep it off.
  *
- * 按 config.h 的时钟源/分频/周期配置 PWM（默认 1 kHz），
- * 初始占空比为 0 且立即 disable，保证初始化阶段背光不亮。
+ * PWM is configured from the clock source/prescaler/period in config.h
+ * (default 1 kHz); initial duty is 0 and the channel is disabled immediately
+ * so the backlight stays dark during init.
  *
- * @return true 表示 PWM 配置成功，false 表示配置失败（已打印错误日志）。
+ * @return true when PWM was configured, false on failure (error logged).
  */
 static bool lcd_backlight_init(void)
 {
@@ -319,13 +323,14 @@ static bool lcd_backlight_init(void)
 }
 
 /**
- * @brief 初始化 LCD 模块：电压域、引脚复用、控制 GPIO、背光 PWM、SPI 与面板。
+ * @brief Initialize the LCD module: voltage domain, pin mux, control GPIOs, backlight PWM, SPI and panel.
  *
- * 完成后显示与背光均保持关闭，先画首帧再调 lcd_display_on()
- * 或 lcd_set_backlight() 点亮，避免显示随机 GRAM。可重复调用（幂等）。
- * 背光 PWM 配置失败不阻断初始化（仅背光不可用）。
+ * Display and backlight stay off afterwards; draw the first frame, then call
+ * lcd_display_on() or lcd_set_backlight() to light up, avoiding random GRAM.
+ * May be called repeatedly (idempotent). Backlight PWM failure does not block
+ * init (only the backlight becomes unavailable).
  *
- * @return true 表示 LCD 已就绪（或此前已就绪），false 表示关键步骤失败。
+ * @return true when the LCD is ready (or already was), false if a critical step fails.
  */
 bool lcd_init(void)
 {
@@ -333,7 +338,7 @@ bool lcd_init(void)
         return true;
     }
 
-    /* ST7789 模块为 3.3V 逻辑电平，切换模块 GPIO 电源域 */
+    /* The ST7789 module uses 3.3V logic; switch the module GPIO power domain */
     if (qosa_gpio_set_voltage(VOL_3_30V) != QOSA_GPIO_SUCCESS) {
         QLOGW("[tree] lcd: set GPIO voltage 3.3V failed");
     }
@@ -369,9 +374,9 @@ bool lcd_init(void)
 }
 
 /**
- * @brief 打开显示（发送 0x29），不影响背光亮度。
+ * @brief Turn the display on (send 0x29) without affecting backlight brightness.
  *
- * 未初始化或已处于显示开状态时为空操作；失败会打印错误日志。
+ * No-op when not initialized or already on; failures are logged.
  */
 void lcd_display_on(void)
 {
@@ -386,9 +391,9 @@ void lcd_display_on(void)
 }
 
 /**
- * @brief 关闭显示（发送 0x28），不影响背光 PWM 状态。
+ * @brief Turn the display off (send 0x28) without affecting the backlight PWM state.
  *
- * 未初始化或已处于显示关状态时为空操作；失败会打印错误日志。
+ * No-op when not initialized or already off; failures are logged.
  */
 void lcd_display_off(void)
 {
@@ -403,12 +408,13 @@ void lcd_display_off(void)
 }
 
 /**
- * @brief 设置背光亮度百分比。
+ * @brief Set backlight brightness in percent.
  *
- * 首次传入非零值时会自动打开显示（防花屏时序）。
- * 背光 PWM 初始化失败时仅执行显示开逻辑，亮度设置被忽略。
+ * The first non-zero value also turns the display on (anti-garbage sequencing).
+ * If backlight PWM init failed, only the display-on logic runs and the
+ * brightness setting is ignored.
  *
- * @param percent 亮度百分比，0=熄灭，100=最亮；大于 100 按 100 处理。
+ * @param percent Brightness percent, 0 = off, 100 = brightest; values above 100 are treated as 100.
  */
 void lcd_set_backlight(uint8_t percent)
 {
@@ -430,17 +436,17 @@ void lcd_set_backlight(uint8_t percent)
 }
 
 /**
- * @brief 将一块 RGB565 像素数据写入屏幕指定矩形区域。
+ * @brief Write a block of RGB565 pixels into a screen rectangle.
  *
- * 像素按行优先排列（第 0 行在前），发送时转换为高字节在前的
- * ST7789 线序，并按 LCD_TX_BUF_SIZE 分块经 SPI 发送。
+ * Pixels are row-major (row 0 first); they are converted to the ST7789
+ * high-byte-first wire order and sent over SPI in LCD_TX_BUF_SIZE chunks.
  *
- * @param x 区域左上角列坐标（屏幕逻辑坐标）。
- * @param y 区域左上角行坐标（屏幕逻辑坐标）。
- * @param w 区域宽度（像素），必须非零且 x+w 不超过 LCD_WIDTH。
- * @param h 区域高度（像素），必须非零且 y+h 不超过 LCD_HEIGHT。
- * @param pixels RGB565 像素数组，长度至少 w*h，不可为空。
- * @return true 表示全部像素发送成功；false 表示未初始化、参数非法或 SPI 失败。
+ * @param x Top-left column (logical screen coordinates).
+ * @param y Top-left row (logical screen coordinates).
+ * @param w Region width (pixels), non-zero and x+w must not exceed LCD_WIDTH.
+ * @param h Region height (pixels), non-zero and y+h must not exceed LCD_HEIGHT.
+ * @param pixels RGB565 pixel array, at least w*h entries, must not be NULL.
+ * @return true when all pixels were sent; false when not initialized, invalid arguments, or SPI failure.
  */
 bool lcd_draw(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_t *pixels)
 {
@@ -475,7 +481,7 @@ bool lcd_draw(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_t *pi
         if (n > LCD_TX_BUF_SIZE / 2) {
             n = LCD_TX_BUF_SIZE / 2;
         }
-        /* ST7789 要求 RGB565 高字节在前 */
+        /* ST7789 requires RGB565 high byte first */
         for (i = 0; i < n; i++) {
             s_tx_buf[2 * i] = (uint8_t)(pixels[done + i] >> 8);
             s_tx_buf[2 * i + 1] = (uint8_t)pixels[done + i];
@@ -496,16 +502,17 @@ bool lcd_draw(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint16_t *pi
 }
 
 /**
- * @brief 用单一 RGB565 颜色填充屏幕指定矩形区域。
+ * @brief Fill a screen rectangle with a single RGB565 color.
  *
- * 发送缓冲只需按目标色填充一次，随后按块重复发送，无需调用方提供像素数组。
+ * The TX buffer is filled with the target color once, then resent in chunks;
+ * the caller does not need to provide a pixel array.
  *
- * @param x 区域左上角列坐标（屏幕逻辑坐标）。
- * @param y 区域左上角行坐标（屏幕逻辑坐标）。
- * @param w 区域宽度（像素），必须非零且 x+w 不超过 LCD_WIDTH。
- * @param h 区域高度（像素），必须非零且 y+h 不超过 LCD_HEIGHT。
- * @param color RGB565 颜色值（如 0xF800 红、0x07E0 绿、0x001F 蓝）。
- * @return true 表示填充完成；false 表示未初始化、参数非法或 SPI 失败。
+ * @param x Top-left column (logical screen coordinates).
+ * @param y Top-left row (logical screen coordinates).
+ * @param w Region width (pixels), non-zero and x+w must not exceed LCD_WIDTH.
+ * @param h Region height (pixels), non-zero and y+h must not exceed LCD_HEIGHT.
+ * @param color RGB565 color (e.g. 0xF800 red, 0x07E0 green, 0x001F blue).
+ * @return true when the fill completed; false when not initialized, invalid arguments, or SPI failure.
  */
 bool lcd_fill(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color)
 {
@@ -560,12 +567,12 @@ bool lcd_fill(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color)
 }
 
 /**
- * @brief 用单一颜色填充整个屏幕（清屏）。
+ * @brief Fill the whole screen with one color (clear).
  *
- * 等价于 lcd_fill(0, 0, LCD_WIDTH, LCD_HEIGHT, color)。
+ * Equivalent to lcd_fill(0, 0, LCD_WIDTH, LCD_HEIGHT, color).
  *
- * @param color RGB565 颜色值，传 0x0000 即清为黑屏。
- * @return true 表示清屏完成；false 表示未初始化或 SPI 失败。
+ * @param color RGB565 color; pass 0x0000 for black.
+ * @return true when the clear completed; false when not initialized or SPI failure.
  */
 bool lcd_clear(uint16_t color)
 {
@@ -573,16 +580,17 @@ bool lcd_clear(uint16_t color)
 }
 
 /**
- * @brief 在 (x,y) 处绘制一个字符（高 24，宽随字模：汉字 24 / 数字 12）。
+ * @brief Draw one character at (x,y) (height 24, width per glyph: CJK 24 / digits 12).
  *
- * 查字库取点阵，逐像素展开为 RGB565（静态缓冲，不占任务栈）后调 lcd_draw 发送。
+ * Looks up the glyph bitmap, expands it pixel by pixel into RGB565 (static
+ * buffer, off the task stack), then sends it via lcd_draw.
  *
- * @param x 字符左上角列坐标。
- * @param y 字符左上角行坐标。
- * @param ch Unicode 码点。
- * @param fg 前景色（笔画）。
- * @param bg 背景色。
- * @return true 表示绘制成功；false 表示字库未收录、参数非法或 SPI 失败。
+ * @param x Top-left column of the character.
+ * @param y Top-left row of the character.
+ * @param ch Unicode code point.
+ * @param fg Foreground (stroke) color.
+ * @param bg Background color.
+ * @return true on success; false when the glyph is missing, invalid arguments, or SPI failure.
  */
 bool lcd_draw_char(uint16_t x, uint16_t y, uint32_t ch, uint16_t fg, uint16_t bg)
 {
@@ -607,11 +615,11 @@ bool lcd_draw_char(uint16_t x, uint16_t y, uint32_t ch, uint16_t fg, uint16_t bg
 }
 
 /**
- * @brief 解码 UTF-8 序列中的一个码点。
+ * @brief Decode one code point from a UTF-8 sequence.
  *
- * @param s 指向序列首字节。
- * @param cp 输出参数，解码出的 Unicode 码点。
- * @return 该码点占用的字节数；非法序列返回 1（按单字节跳过）。
+ * @param s Pointer to the first byte of the sequence.
+ * @param cp Output parameter receiving the decoded Unicode code point.
+ * @return Bytes consumed; 1 for invalid sequences (skip one byte).
  */
 static uint32_t utf8_next(const char *s, uint32_t *cp)
 {
@@ -639,17 +647,18 @@ static uint32_t utf8_next(const char *s, uint32_t *cp)
 }
 
 /**
- * @brief 从 (x,y) 起绘制一行 UTF-8 字符串，按各字模实际宽度步进。
+ * @brief Draw one line of UTF-8 text from (x,y), advancing by each glyph's actual width.
  *
- * 汉字/符号步进 24，数字/横杠步进 12（紧凑无空隙）。
- * 未收录字符以空格显示并打印警告；超出右边界停止并返回 false。
+ * CJK/symbols advance 24, digits/dash advance 12 (compact, no gaps).
+ * Missing characters render as a space with a warning; drawing stops and
+ * returns false at the right edge.
  *
- * @param x 起始列坐标。
- * @param y 起始行坐标。
- * @param utf8 UTF-8 字符串。
- * @param fg 前景色。
- * @param bg 背景色。
- * @return true 表示整行绘制成功；false 表示任一字符 SPI 失败或越界。
+ * @param x Starting column.
+ * @param y Starting row.
+ * @param utf8 UTF-8 string.
+ * @param fg Foreground color.
+ * @param bg Background color.
+ * @return true when the whole line was drawn; false on any character SPI failure or clipping.
  */
 bool lcd_draw_string(uint16_t x, uint16_t y, const char *utf8, uint16_t fg, uint16_t bg)
 {
@@ -673,7 +682,7 @@ bool lcd_draw_string(uint16_t x, uint16_t y, const char *utf8, uint16_t fg, uint
             return false;
         }
         if (!lcd_draw_char(cx, y, cp, fg, bg)) {
-            /* 未收录字符用空格占位，保持排版；SPI 失败则中止 */
+            /* Missing characters are replaced with a space to keep layout; abort on SPI failure */
             if (glyph == QOSA_NULL) {
                 ok = lcd_draw_char(cx, y, ' ', fg, bg) && ok;
             } else {
@@ -685,10 +694,10 @@ bool lcd_draw_string(uint16_t x, uint16_t y, const char *utf8, uint16_t fg, uint
     return ok;
 }
 /**
- * @brief 计算 UTF-8 字符串按当前字库渲染的像素宽度（比例字宽累加）。
+ * @brief Compute the rendered pixel width of a UTF-8 string with the current font (sum of proportional widths).
  *
- * @param utf8 UTF-8 字符串，空指针按 0 处理。
- * @return 像素宽度；未收录字符按空格宽计。
+ * @param utf8 UTF-8 string; NULL counts as 0.
+ * @return Pixel width; missing characters count as a space.
  */
 uint16_t lcd_string_width(const char *utf8)
 {
@@ -710,14 +719,14 @@ uint16_t lcd_string_width(const char *utf8)
 }
 
 /**
- * @brief 用 28 高标题字模绘制一行 ASCII 文本（仅标题所需字符）。
+ * @brief Draw one line of ASCII text with the 28px title glyphs (title characters only).
  *
- * @param x 起始列。
- * @param y 起始行。
- * @param text ASCII 文本。
- * @param fg 前景色。
- * @param bg 背景色。
- * @return true 表示全部绘制成功；false 表示字模缺失或越界/失败。
+ * @param x Starting column.
+ * @param y Starting row.
+ * @param text ASCII text.
+ * @param fg Foreground color.
+ * @param bg Background color.
+ * @return true when everything was drawn; false on missing glyphs or clipping/failure.
  */
 static bool lcd_draw_title(uint16_t x, uint16_t y, const char *text, uint16_t fg, uint16_t bg)
 {
@@ -751,10 +760,10 @@ static bool lcd_draw_title(uint16_t x, uint16_t y, const char *text, uint16_t fg
 }
 
 /**
- * @brief 计算 32 高标题文本的渲染宽度。
+ * @brief Compute the rendered width of 32-row title text.
  *
- * @param text ASCII 标题文本。
- * @return 像素宽度。
+ * @param text ASCII title text.
+ * @return Pixel width.
  */
 static uint16_t lcd_title_width(const char *text)
 {
@@ -770,18 +779,19 @@ static uint16_t lcd_title_width(const char *text)
 }
 
 /**
- * @brief 绘制任意尺寸单色位图（行优先，每行 (w+7)/8 字节，MSB 为最左像素）。
+ * @brief Draw an arbitrary-size monochrome bitmap (row-major, (w+7)/8 bytes per row, MSB leftmost).
  *
- * 逐行展开为 RGB565 发送，复用静态字符缓冲（单任务绘制约定）。
+ * Expands and sends one row at a time as RGB565, reusing the static glyph
+ * buffer (single-task drawing convention).
  *
- * @param x 左上角列坐标。
- * @param y 左上角行坐标。
- * @param w 位图宽（像素），不超过 FONT_MAX_WIDTH * FONT_HEIGHT 缓冲上限/行。
- * @param h 位图高（像素）。
- * @param bitmap 位图数据，h * ((w+7)/8) 字节。
- * @param fg 前景色（置位像素）。
- * @param bg 背景色。
- * @return true 表示绘制成功；false 表示参数非法或 SPI 失败。
+ * @param x Top-left column.
+ * @param y Top-left row.
+ * @param w Bitmap width (pixels), bounded by the static buffer capacity per row.
+ * @param h Bitmap height (pixels).
+ * @param bitmap Bitmap data, h * ((w+7)/8) bytes.
+ * @param fg Foreground color (set pixels).
+ * @param bg Background color.
+ * @return true on success; false on invalid arguments or SPI failure.
  */
 bool lcd_draw_bitmap(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
                      const uint8_t *bitmap, uint16_t fg, uint16_t bg)
@@ -807,8 +817,9 @@ bool lcd_draw_bitmap(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
 }
 
 /* ============================================================
- * LCD 显示任务：订阅温湿度事件投入内部队列，任务带超时收队列，
- * 等待间隙驱动雪花动画（保持单任务绘制约定）。
+ * LCD display task: subscribes to temp/humidity events and posts them to an
+ * internal queue; the task waits on the queue with a timeout and drives the
+ * snow animation in the gaps (keeping the single-task drawing convention).
  * ============================================================ */
 #define LCD_TASK_STACK_SIZE 4096U
 #define LCD_SAMPLE_Q_DEPTH  4U
@@ -816,12 +827,12 @@ bool lcd_draw_bitmap(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
 static qosa_msgq_t s_sample_q = QOSA_NULL;
 
 /**
- * @brief 温湿度事件回调：把采样投入 LCD 内部队列（不阻塞，满则丢弃）。
+ * @brief Temp/humidity event callback: post the sample to the LCD internal queue (non-blocking, drop when full).
  *
- * 在 aht20 任务上下文执行，只做一次队列投递。
+ * Runs in the aht20 task context and only performs one queue post.
  *
- * @param id 事件 ID。
- * @param data event_sensor_sample_t 指针。
+ * @param id Event ID.
+ * @param data Pointer to event_sensor_sample_t.
  */
 static void lcd_on_sample(event_id_e id, const void *data)
 {
@@ -836,11 +847,11 @@ static void lcd_on_sample(event_id_e id, const void *data)
 }
 
 /**
- * @brief 带超时收一条采样：1=收到，0=超时（继续动画），-1=错误。
+ * @brief Wait for one sample with a timeout: 1 = received, 0 = timeout (keep animating), -1 = error.
  *
- * @param out 输出采样。
- * @param timeout_ms 超时毫秒。
- * @return 见上。
+ * @param out Output sample.
+ * @param timeout_ms Timeout in milliseconds.
+ * @return As above.
  */
 static int lcd_sample_wait(event_sensor_sample_t *out, uint32_t timeout_ms)
 {
@@ -862,11 +873,11 @@ static int lcd_sample_wait(event_sensor_sample_t *out, uint32_t timeout_ms)
 static qosa_task_t s_lcd_task = QOSA_NULL;
 
 /**
- * @brief 将 1~3 位数值居中画进 3 槽数字容器（先清容器避免残影）。
+ * @brief Draw a 1~3 digit value centered in the 3-slot digit container (clear first to avoid ghosts).
  *
- * @param vx 容器起点列。
- * @param y 行起点。
- * @param digits 数字字符串（1~3 字符，失败时为 "--"）。
+ * @param vx Container start column.
+ * @param y Row start.
+ * @param digits Digit string (1~3 characters, "--" on failure).
  */
 static void lcd_draw_value(uint16_t vx, uint16_t y, const char *digits)
 {
@@ -885,12 +896,12 @@ static void lcd_draw_value(uint16_t vx, uint16_t y, const char *digits)
 }
 
 /**
- * @brief 将采样值格式化为 1~3 位显示字符串（失败显示 --）。
+ * @brief Format a sample value into a 1~3 digit display string ("--" on failure).
  *
- * @param value 整数显示值（温度℃ / 湿度%）。
- * @param valid 采样是否有效。
- * @param max 有效上限（温度 99，湿度 100）。
- * @param out 输出缓冲，至少 4 字节。
+ * @param value Integer display value (temperature degC / humidity %).
+ * @param valid Whether the sample is valid.
+ * @param max Valid upper bound (99 for temperature, 100 for humidity).
+ * @param out Output buffer, at least 4 bytes.
  */
 static void lcd_format_value(int value, bool valid, int max, char *out)
 {
@@ -908,12 +919,13 @@ static void lcd_format_value(int value, bool valid, int max, char *out)
 }
 
 /* ============================================================
- * 雪花动画：在圣诞树区域上方随机生成雪点，垂直下落，到树底消失。
- * 由 LCD 任务在队列等待超时的间隙推进（单任务绘制，无竞态）。
+ * Snow animation: randomly spawn snow above the Christmas tree area, fall
+ * vertically, disappear at the tree bottom. Advanced by the LCD task in the
+ * gaps between queue-wait timeouts (single-task drawing, no races).
  * ============================================================ */
 
 
-/* 树绘制区域（与 lcd_task_entry 中 lcd_draw_bitmap 参数一致） */
+/* Tree drawing area (matches the lcd_draw_bitmap arguments in lcd_task_entry) */
 #define SNOW_AREA_X      20U
 #define SNOW_AREA_Y      60U
 #define SNOW_AREA_W      TREE_IMG_WIDTH
@@ -928,11 +940,11 @@ typedef struct {
 static snow_flake_t s_snow[SNOW_MAX_FLAKES];
 static uint32_t s_snow_rng = 0x5EED2026U;
 
-/* xorshift32：轻量伪随机，避免依赖 libc rand */
+/* xorshift32: lightweight PRNG, avoids depending on libc rand */
 /**
- * @brief xorshift32 伪随机数（雪花动画用，不依赖 libc rand）。
+ * @brief xorshift32 pseudo-random number (for the snow animation, no libc rand dependency).
  *
- * @return 32 位伪随机数。
+ * @return 32-bit pseudo-random number.
  */
 static uint32_t snow_rand(void)
 {
@@ -945,26 +957,28 @@ static uint32_t snow_rand(void)
     return x;
 }
 
-/* ---- 大雪花（9x9 六臂线条）：最多 4 片同屏，30%/帧生成，随机 x 下落 ---- */
+/* ---- Big flakes (9x9 six-arm lines): up to 4 on screen, spawned per-frame by chance, falling at random x ---- */
 
 
 typedef struct {
-    uint16_t x;      /* 左上角 */
+    uint16_t x;      /* Top-left corner */
     uint16_t y;
     bool active;
 } big_flake_t;
 
 static big_flake_t s_big_flakes[BIG_FLAKE_MAX];
 
-/* 合成帧缓冲：树区单色位图副本（1=白），每帧在内存合成后整块上屏。
- * 屏幕上不存在"擦了还没画"的中间态，从机制上消除闪烁。 */
+/* Composed frame buffer: a monochrome copy of the tree area (1 = white).
+ * Each frame is composed in memory then pushed as a whole, so the screen
+ * never shows an "erased but not yet redrawn" intermediate state -- flicker
+ * is eliminated by design. */
 static uint8_t s_scene[TREE_IMG_HEIGHT * TREE_IMG_ROW_BYTES];
 
 /**
- * @brief 在合成场景缓冲中置白一个像素（越界忽略）。
+ * @brief Set one pixel white in the composed scene buffer (out-of-bounds ignored).
  *
- * @param tx 树区内列坐标。
- * @param ty 树区内行坐标。
+ * @param tx Column within the tree area.
+ * @param ty Row within the tree area.
  */
 static void scene_set(uint16_t tx, uint16_t ty)
 {
@@ -973,16 +987,17 @@ static void scene_set(uint16_t tx, uint16_t ty)
     }
 }
 
-/* 生成区防重叠：新雪与已有雪在顶部生成带内做矩形相交检测，
- * 重叠则换随机 x 重试，重试耗尽则本帧放弃生成。 */
+/* Spawn-area overlap prevention: new snow is rectangle-intersection tested
+ * against existing snow within the top spawn band; on overlap retry with a
+ * new random x, and give up spawning this frame when retries run out. */
 
 
-/* 顶部生成带内是否有小雪点占位（x 距离小于 1+间隙 且 y 仍在顶部带内） */
+/* Whether a small dot occupies the top spawn band at this x (x distance within the gap and y still in the band) */
 /**
- * @brief 判断顶部生成带内指定 x 处是否已有小雪点占位（防重叠）。
+ * @brief Check whether a small dot already occupies the given x in the top spawn band (overlap prevention).
  *
- * @param x 候选生成列。
- * @return true 表示被占用，应换位置重试。
+ * @param x Candidate spawn column.
+ * @return true when occupied; retry at another position.
  */
 static bool snow_top_blocked(uint16_t x)
 {
@@ -1001,12 +1016,12 @@ static bool snow_top_blocked(uint16_t x)
     return false;
 }
 
-/* 顶部生成带内是否有大雪花占位（9x9 包围盒 + 间隙相交） */
+/* Whether a big flake occupies the top spawn band (9x9 bounding box + gap intersection) */
 /**
- * @brief 判断顶部生成带内候选大雪花位置是否与已有雪重叠（包围盒+间隙）。
+ * @brief Check whether a candidate big-flake position overlaps existing snow in the top spawn band (bbox + gap).
  *
- * @param x 候选大雪花左上角列。
- * @return true 表示重叠，应换位置重试。
+ * @param x Candidate big-flake top-left column.
+ * @return true on overlap; retry at another position.
  */
 static bool big_top_blocked(uint16_t x)
 {
@@ -1015,14 +1030,14 @@ static bool big_top_blocked(uint16_t x)
     for (i = 0; i < BIG_FLAKE_MAX; i++) {
         if (s_big_flakes[i].active &&
             s_big_flakes[i].y < SNOW_AREA_Y + SNOWFLAKE_H + SNOW_GAP_PX) {
-            /* x 区间 [x, x+9) 与 [fx-gap, fx+9+gap) 相交 */
+            /* x interval [x, x+9) intersects [fx-gap, fx+9+gap) */
             if (x + SNOWFLAKE_W + SNOW_GAP_PX > s_big_flakes[i].x &&
                 s_big_flakes[i].x + SNOWFLAKE_W + SNOW_GAP_PX > x) {
                 return true;
             }
         }
     }
-    /* 与顶部小雪点：点落在雪花包围盒+间隙内 */
+    /* Against small dots at the top: the dot falls inside the flake bbox + gap */
     for (i = 0; i < SNOW_MAX_FLAKES; i++) {
         if (s_snow[i].active &&
             s_snow[i].y < SNOW_AREA_Y + SNOWFLAKE_H + SNOW_GAP_PX &&
@@ -1035,10 +1050,10 @@ static bool big_top_blocked(uint16_t x)
 }
 
 /**
- * @brief 推进一帧雪：更新雪点/雪花位置 -> 内存合成（树+雪）-> 整块一次上屏。
+ * @brief Advance one snow frame: update dot/flake positions -> compose in memory (tree + snow) -> push as a whole.
  *
- * 每帧固定传输 80x120 单色展开的 RGB565（分行发送，26MHz 下约 1ms），
- * 无逐点擦写，无闪烁中间态。
+ * Each frame transfers a fixed 80x120 monochrome bitmap expanded to RGB565
+ * (sent row by row, ~1ms at 26MHz); no per-pixel erase/write, no flicker states.
  */
 static void snow_step(void)
 {
@@ -1046,7 +1061,7 @@ static void snow_step(void)
     uint16_t row;
     uint16_t col;
 
-    /* 1) 生成/推进小雪点（重叠则换 x 重试，耗尽则本帧不生成） */
+    /* 1) Spawn/advance small dots (retry x on overlap; skip spawning this frame when retries run out) */
     if ((snow_rand() % 100U) < SNOW_SPAWN_PCT) {
         for (i = 0; i < SNOW_MAX_FLAKES; i++) {
             if (!s_snow[i].active) {
@@ -1076,7 +1091,7 @@ static void snow_step(void)
         }
     }
 
-    /* 2) 生成/推进大雪花（重叠则换 x 重试，耗尽则本帧不生成） */
+    /* 2) Spawn/advance big flakes (retry x on overlap; skip spawning this frame when retries run out) */
     if ((snow_rand() % 100U) < BIG_FLAKE_SPAWN_PCT) {
         for (i = 0; i < BIG_FLAKE_MAX; i++) {
             if (!s_big_flakes[i].active) {
@@ -1107,7 +1122,7 @@ static void snow_step(void)
         }
     }
 
-    /* 3) 内存合成：树底图 + 雪点 + 雪花线条 */
+    /* 3) Compose in memory: tree base bitmap + snow dots + flake lines */
     memcpy(s_scene, tree_img_bitmap, sizeof(s_scene));
     for (i = 0; i < SNOW_MAX_FLAKES; i++) {
         if (s_snow[i].active) {
@@ -1134,7 +1149,7 @@ static void snow_step(void)
         }
     }
 
-    /* 4) 整块上屏：逐行展开 RGB565，一次窗口一行（120 行命令，无中间态） */
+    /* 4) Push the whole frame: expand RGB565 row by row, one window per row (120 row commands, no intermediate state) */
     for (row = 0; row < TREE_IMG_HEIGHT; row++) {
         const uint8_t *src = s_scene + row * TREE_IMG_ROW_BYTES;
 
@@ -1146,45 +1161,48 @@ static void snow_step(void)
 }
 
 /**
- * @brief 绘制 Light 行：重画标签 + 状态（on+太阳 / off），整行覆盖无残影。
+ * @brief Draw the Light row: redraw label + state (on + sun / off), full-row coverage without ghosts.
  *
- * 标签常驻不擦（避免小宽度写入偶发丢字导致冒号消失），
- * 清除区从标签实际渲染宽度+2px 之后开始，覆盖到单位列右缘。
+ * The label stays resident and is never erased (small-width writes could
+ * occasionally drop glyphs and lose the colon); the clear region starts
+ * after the label's rendered width + 2px and extends to the unit column's right edge.
  *
- * @param x0 标签起点列。
- * @param ux 单位列起点（太阳图标位置）。
- * @param y 行起点。
- * @param on true=灯带亮。
+ * @param x0 Label start column.
+ * @param ux Unit column start (sun icon position).
+ * @param y Row start.
+ * @param on true = strip lit.
  */
 static void lcd_draw_light_state(uint16_t x0, uint16_t ux, uint16_t y, bool on)
 {
-    /* 标签常驻不擦。状态区固定 [x0+66=178, 单位列右缘)。
-     * on/off 一律从 178 起画（清除区内）：off 宽 36px，若右对齐到
-     * ux=204 会起点 168，覆盖标签冒号(169~174)——这正是之前冒号
-     * 消失和 off->on 残留 o 的根因。 */
+    /* The label stays resident. The state region is fixed at [x0+66=178, unit column right edge).
+     * Both on/off are drawn from 178 (inside the clear region): off is 36px wide;
+     * right-aligning it to ux=204 would start at 168 and overwrite the label's
+     * colon (169~174) -- that was the root cause of the vanishing colon and the
+     * leftover 'o' on off->on transitions. */
     uint16_t sx = x0 + 66;
 
     lcd_fill(sx, y, ux + FONT_MAX_WIDTH - sx, FONT_HEIGHT, 0x0000);
     if (on) {
         lcd_draw_string(sx, y, "on", 0xFFFF, 0x0000);
-        lcd_draw_char(ux, y, 0x2600, 0xFFFF, 0x0000); /* ☀ */
+        lcd_draw_char(ux, y, 0x2600, 0xFFFF, 0x0000); /* Sun icon */
     } else {
         lcd_draw_string(sx, y, "off", 0xFFFF, 0x0000);
     }
 }
 
 /**
- * @brief LCD 任务主体：画静态界面，阻塞收消息，数值变化才重绘容器。
+ * @brief LCD task body: draw the static UI, block on messages, redraw containers only when values change.
  *
- * 布局（240x240）：标题 "Christmas"（32px）居右上区偏左两个字宽；
- * 左半区（0~120）圣诞树水平垂直居中；右侧三行 Temp/Hum/Light
- * 在标题下方均布，数值列/单位列固定对齐；Light 暂为纯展示 on + 太阳。
+ * Layout (240x240): title "Christmas" (32px) centered in the top-right area,
+ * shifted left by two glyph widths; the Christmas tree is centered in the
+ * left half (0~120); the three rows Temp/Hum/Light are evenly spaced below
+ * the title with fixed value/unit column alignment; Light shows on + sun.
  *
- * @param argv 未使用。
+ * @param argv Unused.
  */
 static void lcd_task_entry(void *argv)
 {
-    /* 右列整体左移一个字宽(12)：标签 112，数值容器 172，单位 204（204+24=228，右侧留 12 边距） */
+    /* Right column shifted left by one glyph width (12): labels 112, value containers 172, units 204 (204+24=228, 12px right margin) */
     const uint16_t x0 = 112;
     const uint16_t vx = 172;
     const uint16_t ux = 204;
@@ -1193,7 +1211,7 @@ static void lcd_task_entry(void *argv)
     const uint16_t y3 = 184;
     char prev1[4] = "--";
     char prev2[4] = "--";
-    bool prev_light = ws2812_is_on(); /* 与首屏绘制一致，避免首轮重复画 */
+    bool prev_light = ws2812_is_on(); /* Match the first-screen drawing to avoid a redundant redraw on the first loop */
 
     (void)argv;
 
@@ -1205,19 +1223,19 @@ static void lcd_task_entry(void *argv)
     }
     lcd_set_backlight(80);
     lcd_clear(0x0000);
-    /* 标题：右上区居中后左移两个字宽（2x16=32px），y=16 */
+    /* Title: centered in the top-right area then shifted left two glyph widths (2x16=32px), y=16 */
     lcd_draw_title(120 + (120 - lcd_title_width("Christmas")) / 2 - 2 * 16, 16,
                    "Christmas", 0xFFFF, 0x0000);
-    /* 圣诞树：左半区（0~120）水平居中，全屏垂直居中 */
+    /* Christmas tree: horizontally centered in the left half (0~120), vertically centered on screen */
     lcd_draw_bitmap((120 - TREE_IMG_WIDTH) / 2, (LCD_HEIGHT - TREE_IMG_HEIGHT) / 2,
                     TREE_IMG_WIDTH, TREE_IMG_HEIGHT, tree_img_bitmap, 0xFFFF, 0x0000);
-    /* 右列标签与固定单位 */
+    /* Right-column labels and fixed units */
     lcd_draw_string(x0, y1, "Temp:", 0xFFFF, 0x0000);
     lcd_draw_string(x0, y2, "Hum:", 0xFFFF, 0x0000);
 
-    lcd_draw_char(ux, y1, 0x2103, 0xFFFF, 0x0000); /* ℃ */
+    lcd_draw_char(ux, y1, 0x2103, 0xFFFF, 0x0000); /* Degree Celsius */
     lcd_draw_char(ux, y2, '%', 0xFFFF, 0x0000);
-    /* Light 行：标签画一次常驻，状态区随灯带开关刷新 */
+    /* Light row: label drawn once and kept resident; the state region refreshes with the strip switch */
     lcd_draw_string(x0, y3, "Light:", 0xFFFF, 0x0000);
     lcd_draw_light_state(x0, ux, y3, ws2812_is_on());
     lcd_draw_value(vx, y1, "--");
@@ -1234,13 +1252,13 @@ static void lcd_task_entry(void *argv)
             QLOGE("[tree] lcd task: queue wait failed, task exits");
             break;
         }
-        /* 每帧检查灯带开关，变化才重绘 Light 行 */
+        /* Check the strip switch each frame; redraw the Light row only on change */
         if (ws2812_is_on() != prev_light) {
             prev_light = ws2812_is_on();
             lcd_draw_light_state(x0, ux, y3, prev_light);
         }
         if (got == 0) {
-            snow_step(); /* 等待超时帧：推进雪花动画 */
+            snow_step(); /* Wait-timeout frame: advance the snow animation */
             continue;
         }
         lcd_format_value((int)(msg.temperature_tenths / 10), msg.valid, 99, cur1);
@@ -1258,9 +1276,9 @@ static void lcd_task_entry(void *argv)
 }
 
 /**
- * @brief 创建 LCD 显示任务：建采样队列、订阅温湿度事件、启动任务（仅一次）。
+ * @brief Create the LCD display task: create the sample queue, subscribe to temp/humidity events, start the task (once).
  *
- * 队列创建失败会打印错误日志并放弃启动。
+ * On queue creation failure an error is logged and startup is aborted.
  */
 void lcd_app_start(void)
 {

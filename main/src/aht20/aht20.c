@@ -1,15 +1,15 @@
 /*
- * AHT20 驱动（软件模拟 I2C / bit-bang）
+ * AHT20 driver (software bit-bang I2C)
  *
- * 关键步骤：
- *   1. 引脚复用 + GPIO 初始化（SCL/SDA 均为输入+上拉，模拟开漏）
- *   2. 位时序原语：SDA 拉低/释放、SCL 拉低/释放（释放后等回读到高）
- *   3. 字节时序原语：START / STOP / 写字节(取 ACK) / 读字节(末字节 NACK)
- *   4. 写命令：START + 0x70 + cmd [+ params] + STOP
- *   5. 读数据帧：START + 0x71 + n 字节（前 n-1 个 ACK，最后一个 NACK）+ STOP
- *   6. 首次上电初始化：上电等待 → 软复位 0xBA → 读状态，未校准则发 0xBE 0x08 0x00
- *   7. 触发测量：0xAC 0x33 0x00 → 延时 → 读 6 字节 → 轮询 busy 位
- *   8. 原始 20bit 数据换算成 0.1℃ / 0.1%RH
+ * Key steps:
+ *   1. Pin mux + GPIO init (SCL/SDA both input + pull-up, emulating open drain)
+ *   2. Bit timing primitives: SDA low/release, SCL low/release (wait for read-back high after release)
+ *   3. Byte timing primitives: START / STOP / write byte (read ACK) / read byte (NACK on last byte)
+ *   4. Write command: START + 0x70 + cmd [+ params] + STOP
+ *   5. Read data frame: START + 0x71 + n bytes (ACK the first n-1, NACK the last) + STOP
+ *   6. First power-on init: power-on wait -> soft reset 0xBA -> read status; if uncalibrated send 0xBE 0x08 0x00
+ *   7. Trigger measurement: 0xAC 0x33 0x00 -> delay -> read 6 bytes -> poll the busy bit
+ *   8. Convert raw 20-bit data to 0.1 degrees C / 0.1 %RH
  */
 
 #include <string.h>
@@ -25,49 +25,50 @@
 
 #define QOS_LOG_TAG               LOG_TAG_DEMO
 
-/* ---------- AHT20 协议常量 ---------- */
-#define AHT20_ADDR_WRITE          0x70U      /* 7bit 0x38，写地址      */
-#define AHT20_ADDR_READ           0x71U      /* 7bit 0x38，读地址      */
+/* ---------- AHT20 protocol constants ---------- */
+#define AHT20_ADDR_WRITE          0x70U      /* 7-bit 0x38, write address */
+#define AHT20_ADDR_READ           0x71U      /* 7-bit 0x38, read address  */
 
-#define AHT20_CMD_RESET           0xBAU      /* 软复位                 */
-#define AHT20_CMD_CALIBRATE       0xBEU      /* 初始化/校准            */
+#define AHT20_CMD_RESET           0xBAU      /* Soft reset              */
+#define AHT20_CMD_CALIBRATE       0xBEU      /* Init/calibration        */
 #define AHT20_CALIB_PARAM0        0x08U
 #define AHT20_CALIB_PARAM1        0x00U
-#define AHT20_CMD_MEASURE         0xACU      /* 触发测量               */
+#define AHT20_CMD_MEASURE         0xACU      /* Trigger measurement     */
 #define AHT20_MEASURE_PARAM0      0x33U
 #define AHT20_MEASURE_PARAM1      0x00U
 
-#define AHT20_STATUS_BUSY_MASK    0x80U      /* status bit7 = busy      */
-#define AHT20_STATUS_CAL_MASK     0x08U      /* status bit3 = 已校准    */
+#define AHT20_STATUS_BUSY_MASK    0x80U      /* status bit7 = busy       */
+#define AHT20_STATUS_CAL_MASK     0x08U      /* status bit3 = calibrated */
 
-/* ---------- 时序常量 ---------- */
+/* ---------- Timing constants ---------- */
 #define AHT20_POWER_ON_DELAY_MS   40U
 #define AHT20_RESET_DELAY_MS      20U
 #define AHT20_CALIB_DELAY_MS      10U
-#define AHT20_MEASURE_DELAY_MS    80U        /* 手册典型 75ms           */
+#define AHT20_MEASURE_DELAY_MS    80U        /* Datasheet typical 75ms   */
 #define AHT20_BUSY_POLL_MAX       5U
 #define AHT20_BUSY_POLL_DELAY_MS  10U
 
 
 
-/* ---------- 状态 ---------- */
-static bool s_bus_ready = false;   /* 引脚/GPIO 是否已初始化 */
-static bool s_chip_ready = false;  /* 是否已复位+校准        */
+/* ---------- State ---------- */
+static bool s_bus_ready = false;   /* Whether pins/GPIO are initialized */
+static bool s_chip_ready = false;  /* Whether reset + calibration done  */
 
 static qosa_gpio_num_e s_scl_gpio = QOSA_GPIO_MAX;
 static qosa_gpio_num_e s_sda_gpio = QOSA_GPIO_MAX;
 
 
 /* ============================================================
- * 步骤 2：位时序原语
+ * Step 2: bit timing primitives
  *
- * 软件 I2C 用“开漏模拟”：
- *   输出低  = 切输出 + 驱动低
- *   释放高  = 切输入 + 上拉（由上拉电阻拉高，可被从机拉低）
+ * Software I2C uses "open-drain emulation":
+ *   drive low    = switch to output + drive low
+ *   release high = switch to input + pull-up (pulled high by the resistor,
+ *                  can still be pulled low by the slave)
  * ============================================================ */
 
 /**
- * @brief 软件 I2C 半周期延时（空循环，循环数由 AHT20_BB_HALF_DELAY_LOOPS 配置）。
+ * @brief Software I2C half-period delay (busy loop, count set by AHT20_BB_HALF_DELAY_LOOPS).
  */
 static void bb_delay(void)
 {
@@ -79,7 +80,7 @@ static void bb_delay(void)
 }
 
 /**
- * @brief SDA 拉低：切输出方向并驱动低电平。
+ * @brief Drive SDA low: switch to output direction and drive low.
  */
 static void bb_sda_low(void)
 {
@@ -88,7 +89,7 @@ static void bb_sda_low(void)
 }
 
 /**
- * @brief SDA 释放：切输入+上拉（开漏模拟，由上拉拉高，可被从机拉低）。
+ * @brief Release SDA: switch to input + pull-up (open-drain emulation; pulled high, slave may pull low).
  */
 static void bb_sda_release(void)
 {
@@ -97,9 +98,9 @@ static void bb_sda_release(void)
 }
 
 /**
- * @brief 读取 SDA 当前电平。
+ * @brief Read the current SDA level.
  *
- * @return 1 表示高电平，0 表示低电平。
+ * @return 1 for high, 0 for low.
  */
 static uint8_t bb_sda_read(void)
 {
@@ -110,9 +111,9 @@ static uint8_t bb_sda_read(void)
 }
 
 /**
- * @brief 读取 SCL 当前电平。
+ * @brief Read the current SCL level.
  *
- * @return 1 表示高电平，0 表示低电平。
+ * @return 1 for high, 0 for low.
  */
 static uint8_t bb_scl_read(void)
 {
@@ -123,7 +124,7 @@ static uint8_t bb_scl_read(void)
 }
 
 /**
- * @brief SCL 拉低：切输出方向并驱动低电平。
+ * @brief Drive SCL low: switch to output direction and drive low.
  */
 static void bb_scl_low(void)
 {
@@ -132,9 +133,9 @@ static void bb_scl_low(void)
 }
 
 /**
- * @brief SCL 释放：切输入+上拉，带超时等待其变高（从机时钟拉伸）。
+ * @brief Release SCL: switch to input + pull-up, wait for it to go high with a timeout (slave clock stretching).
  *
- * 超时（AHT20_BB_SCL_TIMEOUT_LOOPS 次轮询）直接返回，避免死等。
+ * Returns after AHT20_BB_SCL_TIMEOUT_LOOPS polls on timeout to avoid hanging.
  */
 static void bb_scl_release(void)
 {
@@ -155,11 +156,11 @@ static void bb_scl_release(void)
 }
 
 /* ============================================================
- * 步骤 3：字节/帧时序原语
+ * Step 3: byte/frame timing primitives
  * ============================================================ */
 
 /**
- * @brief 发送 I2C START 时序：SCL 高电平期间 SDA 由高变低。
+ * @brief Send the I2C START condition: SDA falls while SCL is high.
  */
 static void bb_start(void)
 {
@@ -175,7 +176,7 @@ static void bb_start(void)
 }
 
 /**
- * @brief 发送 I2C STOP 时序：SCL 高电平期间 SDA 由低变高。
+ * @brief Send the I2C STOP condition: SDA rises while SCL is high.
  */
 static void bb_stop(void)
 {
@@ -190,10 +191,10 @@ static void bb_stop(void)
 }
 
 /**
- * @brief 写 1 字节（MSB 先出）并在第 9 个时钟读取从机应答。
+ * @brief Write one byte (MSB first) and read the slave acknowledge on the 9th clock.
  *
- * @param value 待写字节。
- * @return 0 表示收到 ACK，非 0 表示 NACK。
+ * @param value Byte to write.
+ * @return 0 for ACK, non-zero for NACK.
  */
 static uint8_t bb_write_byte(uint8_t value)
 {
@@ -217,7 +218,7 @@ static uint8_t bb_write_byte(uint8_t value)
         bb_delay();
     }
 
-    /* 第 9 个时钟：主机释放 SDA，读从机 ACK */
+    /* 9th clock: master releases SDA and reads the slave ACK */
     bb_sda_release();
     bb_delay();
 
@@ -231,10 +232,10 @@ static uint8_t bb_write_byte(uint8_t value)
 }
 
 /**
- * @brief 读 1 字节（MSB 先收），第 9 个时钟发送 ACK 或 NACK。
+ * @brief Read one byte (MSB first), sending ACK or NACK on the 9th clock.
  *
- * @param nack true 表示回 NACK（帧末字节），false 表示回 ACK 继续读。
- * @return 读到的字节。
+ * @param nack true to send NACK (last byte of a frame), false to send ACK and keep reading.
+ * @return The byte read.
  */
 static uint8_t bb_read_byte(bool nack)
 {
@@ -271,14 +272,14 @@ static uint8_t bb_read_byte(bool nack)
 }
 
 /* ============================================================
- * 步骤 1：引脚复用 + GPIO 初始化
+ * Step 1: pin mux + GPIO init
  * ============================================================ */
 /**
- * @brief 配置软件 I2C 总线：查引脚默认配置、复用为 GPIO、输入上拉初始化。
+ * @brief Configure the software I2C bus: look up default pin configs, mux to GPIO, init as input with pull-up.
  *
- * 幂等；成功后总线释放为空闲态。
+ * Idempotent; on success the bus is released to the idle state.
  *
- * @return true 表示总线就绪，false 表示任一步失败（已打印错误日志）。
+ * @return true when the bus is ready, false if any step fails (error logged).
  */
 static bool aht20_configure_bus(void)
 {
@@ -294,7 +295,7 @@ static bool aht20_configure_bus(void)
     memset(&scl_cfg, 0, sizeof(scl_cfg));
     memset(&sda_cfg, 0, sizeof(sda_cfg));
 
-    /* 1) 查引脚默认配置（拿到 gpio_num 与 gpio_func） */
+    /* 1) Look up default pin configs (obtain gpio_num and gpio_func) */
     if (qosa_get_pin_default_cfg((qosa_uint8_t)AHT20_BB_SCL_PIN, &scl_cfg) != QOSA_GPIO_SUCCESS) {
         QLOGE("[tree] aht20: SCL default pin config lookup failed: pin=%d", (int)AHT20_BB_SCL_PIN);
         return false;
@@ -308,7 +309,7 @@ static bool aht20_configure_bus(void)
     s_scl_gpio = scl_cfg.gpio_num;
     s_sda_gpio = sda_cfg.gpio_num;
 
-    /* 2) 配成 GPIO 功能（功能号来自 config.h） */
+    /* 2) Mux to GPIO function (function numbers come from config.h) */
     pin_err = qosa_pin_set_func((qosa_pin_num_e)AHT20_BB_SCL_PIN, AHT20_BB_SCL_PIN_FUNC);
     if (pin_err != QOSA_PINCTRL_SUCCESS) {
         QLOGE("[tree] aht20: SCL pin mux failed: %d", (int)pin_err);
@@ -321,7 +322,7 @@ static bool aht20_configure_bus(void)
         return false;
     }
 
-    /* 3) GPIO 初始化：输入 + 上拉（开漏空闲态） */
+    /* 3) GPIO init: input + pull-up (open-drain idle state) */
     gpio_err = qosa_gpio_init(s_scl_gpio, QOSA_GPIO_DIRECTION_INPUT, QOSA_GPIO_PULL_UP, QOSA_GPIO_LEVEL_HIGH);
     if (gpio_err != QOSA_GPIO_SUCCESS) {
         QLOGE("[tree] aht20: SCL GPIO init failed: %d", (int)gpio_err);
@@ -334,7 +335,7 @@ static bool aht20_configure_bus(void)
         return false;
     }
 
-    /* 4) 总线释放为空闲态 */
+    /* 4) Release the bus to the idle state */
     bb_scl_release();
     bb_sda_release();
     bb_delay();
@@ -347,16 +348,16 @@ static bool aht20_configure_bus(void)
 }
 
 /* ============================================================
- * 步骤 4：写命令（命令字节 + 可选参数）
+ * Step 4: write command (command byte + optional parameters)
  * ============================================================ */
 /**
- * @brief 向 AHT20 写命令：START + 写地址 + 命令字节 + 参数 + STOP。
+ * @brief Write a command to the AHT20: START + write address + command byte + params + STOP.
  *
- * @param cmd 命令字节（如 0xAC 触发测量）。
- * @param params 参数字节数组，无参数时可为空。
- * @param param_len 参数字节数。
- * @param name 命令名称，仅用于 NACK 日志。
- * @return true 表示全部字节收到 ACK，false 表示任一字节 NACK。
+ * @param cmd Command byte (e.g. 0xAC to trigger a measurement).
+ * @param params Parameter byte array, may be NULL when there are none.
+ * @param param_len Number of parameter bytes.
+ * @param name Command name, used only in NACK logs.
+ * @return true when every byte was ACKed, false if any byte was NACKed.
  */
 static bool aht20_write_command(uint8_t cmd, const uint8_t *params, uint32_t param_len, const char *name)
 {
@@ -388,17 +389,17 @@ static bool aht20_write_command(uint8_t cmd, const uint8_t *params, uint32_t par
 }
 
 /* ============================================================
- * 步骤 5：读数据帧
- *   前 len-1 个字节回 ACK，最后一个回 NACK 再 STOP
+ * Step 5: read data frame
+ *   ACK the first len-1 bytes, NACK the last one, then STOP
  * ============================================================ */
 /**
- * @brief 从 AHT20 读数据帧：START + 读地址 + len 字节 + STOP。
+ * @brief Read a data frame from the AHT20: START + read address + len bytes + STOP.
  *
- * 前 len-1 字节回 ACK，末字节回 NACK。
+ * ACK the first len-1 bytes, NACK the last one.
  *
- * @param buf 接收缓冲，长度至少 len。
- * @param len 读取字节数，非零。
- * @return true 表示读取流程完成，false 表示参数非法或读地址 NACK。
+ * @param buf Receive buffer, at least len bytes.
+ * @param len Number of bytes to read, non-zero.
+ * @return true when the read completed, false on invalid arguments or read-address NACK.
  */
 static bool aht20_read_frame(uint8_t *buf, uint32_t len)
 {
@@ -424,14 +425,14 @@ static bool aht20_read_frame(uint8_t *buf, uint32_t len)
 }
 
 /* ============================================================
- * 步骤 6：上电初始化 —— 软复位 + 校准
+ * Step 6: power-on init -- soft reset + calibration
  * ============================================================ */
 /**
- * @brief 确保传感器就绪：上电等待 -> 软复位 0xBA -> 读状态 -> 未校准则发校准命令。
+ * @brief Ensure the sensor is ready: power-on wait -> soft reset 0xBA -> read status -> calibrate if needed.
  *
- * 幂等；已就绪时直接返回。
+ * Idempotent; returns immediately when already ready.
  *
- * @return true 表示传感器已复位并校准，false 表示任一步失败。
+ * @return true when the sensor is reset and calibrated, false if any step fails.
  */
 static bool aht20_ensure_ready(void)
 {
@@ -470,15 +471,15 @@ static bool aht20_ensure_ready(void)
 }
 
 /* ============================================================
- * 步骤 7 + 8：触发测量、读帧、换算
+ * Steps 7 + 8: trigger measurement, read frame, convert
  * ============================================================ */
 /**
- * @brief 触发一次测量并换算：0xAC 命令 -> 延时 -> 轮询 busy -> 读 6 字节 -> 换算。
+ * @brief Trigger one measurement and convert: 0xAC command -> delay -> poll busy -> read 6 bytes -> convert.
  *
- * 湿度 raw/2^20*100，温度 raw/2^20*200-50，放大 10 倍输出 0.1 单位。
+ * Humidity raw/2^20*100, temperature raw/2^20*200-50, scaled x10 to output 0.1 units.
  *
- * @param out 输出采样（0.1℃/0.1%RH 及原始帧）。
- * @return true 表示测量成功且数值在有效范围，false 表示失败或超范围。
+ * @param out Output sample (0.1 degrees C / 0.1 %RH plus raw frame).
+ * @return true when the measurement succeeded and values are in range, false on failure or out of range.
  */
 static bool aht20_measure(aht20_sample_t *out)
 {
@@ -511,7 +512,7 @@ static bool aht20_measure(aht20_sample_t *out)
         return false;
     }
 
-    /* byte0 = status; byte1..byte3[7:4] = 湿度 20bit; byte3[3:0]..byte5 = 温度 20bit */
+    /* byte0 = status; byte1..byte3[7:4] = humidity 20-bit; byte3[3:0]..byte5 = temperature 20-bit */
     humidity_raw = ((uint32_t)rx_buf[1] << 12) |
                    ((uint32_t)rx_buf[2] << 4) |
                    ((uint32_t)rx_buf[3] >> 4);
@@ -520,7 +521,7 @@ static bool aht20_measure(aht20_sample_t *out)
                       ((uint32_t)rx_buf[4] << 8) |
                       (uint32_t)rx_buf[5];
 
-    /* RH% = raw/2^20*100，T℃ = raw/2^20*200-50，再放大 10 倍 */
+    /* RH% = raw/2^20*100, T(degC) = raw/2^20*200-50, then scaled x10 */
     out->humidity_tenths = (humidity_raw * 1000U) >> 20;
     out->temperature_tenths = (int32_t)((temperature_raw * 2000U) >> 20) - 500;
     memcpy(out->raw, rx_buf, sizeof(out->raw));
@@ -539,12 +540,12 @@ static bool aht20_measure(aht20_sample_t *out)
 }
 
 /* ============================================================
- * 对外接口
+ * Public API
  * ============================================================ */
 /**
- * @brief 初始化软件 I2C 总线并完成传感器软复位+校准。
+ * @brief Initialize the software I2C bus and perform sensor soft reset + calibration.
  *
- * @return true 表示传感器就绪，false 表示初始化失败。
+ * @return true when the sensor is ready, false on init failure.
  */
 bool aht20_init(void)
 {
@@ -552,10 +553,10 @@ bool aht20_init(void)
 }
 
 /**
- * @brief 完成一次完整测量（未初始化时自动初始化，失败后下次自动重新复位）。
+ * @brief Perform one full measurement (auto-initializes if needed; re-resets on the next call after a failure).
  *
- * @param out 输出采样值，不可为空。
- * @return true 表示测量成功，false 表示失败。
+ * @param out Output sample, must not be NULL.
+ * @return true on success, false on failure.
  */
 bool aht20_read(aht20_sample_t *out)
 {
@@ -564,14 +565,15 @@ bool aht20_read(aht20_sample_t *out)
     }
 
     if (!aht20_ensure_ready() || !aht20_measure(out)) {
-        s_chip_ready = false;   /* 失败后下次重新复位+校准 */
+        s_chip_ready = false;   /* Re-reset + calibrate on the next call after a failure */
         return false;
     }
     return true;
 }
 
 /* ============================================================
- * 采集任务：每 3 秒读一次并发布到消息队列（LCD 任务阻塞接收）
+ * Sampling task: read every 3 seconds and publish to the message queue
+ * (the LCD task blocks on receive)
  * ============================================================ */
 #define AHT20_TASK_STACK_SIZE 2048U
 #define AHT20_TASK_PERIOD_MS  3000U
@@ -579,11 +581,11 @@ bool aht20_read(aht20_sample_t *out)
 static qosa_task_t s_aht20_task = QOSA_NULL;
 
 /**
- * @brief 采集任务主体：周期读取 AHT20 并发布采样消息。
+ * @brief Sampling task body: periodically read the AHT20 and publish sample events.
  *
- * 读取失败也发布 valid=false 的消息，让 LCD 及时显示 --。
+ * On read failure a valid=false event is still published so the LCD shows -- promptly.
  *
- * @param argv 未使用。
+ * @param argv Unused.
  */
 static void aht20_task_entry(void *argv)
 {
@@ -618,9 +620,9 @@ static void aht20_task_entry(void *argv)
 }
 
 /**
- * @brief 创建周期采集任务（每 3 秒读取并发布温湿度事件，仅创建一次）。
+ * @brief Create the periodic sampling task (reads and publishes a temp/humidity event every 3 seconds, created only once).
  *
- * 任务创建失败会打印错误日志并保持可重试状态。
+ * On creation failure an error is logged and the state stays retryable.
  */
 void aht20_app_start(void)
 {

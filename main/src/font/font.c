@@ -203,19 +203,20 @@ static const font_glyph_t s_font_table[] = {
 };
 
 /**
- * @brief 按 Unicode 码点查找正文字模（24 高，比例宽度）。
+ * @brief Look up a body glyph by Unicode code point (24 rows, proportional width).
  *
- * 单位/图标码点（℃/%/☀）优先返回 24 宽全宽版本。
+ * Unit/icon code points (degree-C / % / sun) prefer the 24-wide full-width version.
  *
- * @param codepoint Unicode 码点。
- * @return 字模指针；未收录返回 NULL。
+ * @param codepoint Unicode code point.
+ * @return Glyph pointer; NULL if not included.
  */
 const font_glyph_t *font_get(uint32_t codepoint)
 {
     unsigned int i;
 
-    /* 单位/图标符号优先取 24 宽全宽版本（ASCII 表里的 % 是窄体，
-     * 作单位显示时笔画不全），其余字符走比例宽度表 */
+    /* Unit/icon symbols prefer the 24-wide full-width version (the % in the
+     * ASCII table is narrow and loses strokes when shown as a unit);
+     * other characters use the proportional-width table */
     if (codepoint == 0x2103 || codepoint == 0x2600 || codepoint == '%') {
         for (i = 0; i < sizeof(s_font_table) / sizeof(s_font_table[0]); i++) {
             if (s_font_table[i].codepoint == codepoint && s_font_table[i].width == 24) {
@@ -253,10 +254,10 @@ static const font_glyph_t s_font28_table[] = {
 };
 
 /**
- * @brief 按 Unicode 码点查找标题字模（32 行格，仅收录标题所需字符）。
+ * @brief Look up a title glyph by Unicode code point (32-row cells, only title characters).
  *
- * @param codepoint Unicode 码点。
- * @return 字模指针；未收录返回 NULL。
+ * @param codepoint Unicode code point.
+ * @return Glyph pointer; NULL if not included.
  */
 const font_glyph_t *font28_get(uint32_t codepoint)
 {
